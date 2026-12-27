@@ -783,6 +783,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* Pendant qu'on glisse, rien ne bouge sous le doigt : seul ce qu'on déplace se replie */
 .pe-drag .pe-subs, .pe-drag .pe-panel { display: none; }
 .pe-ghost { opacity: .35; }
+.pe-held #peFoot { pointer-events: none; }                                  /* une ligne est sous le doigt : elle passe derrière les boutons du bas */
 .pe-drag { background: var(--card); box-shadow: var(--shadow); }
 
 /* ---------- Écrits de groupe : créer, se répartir, inviter, rejoindre (equipe.js) ---------- */

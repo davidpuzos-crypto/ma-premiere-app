@@ -18273,6 +18273,30 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(page._errors, []);
     await ctx.close();
 
+    // Un plan plus long que l'écran : le doigt s'arrête sur les boutons du bas, la liste défile dessous et la ligne descend à la dernière place
+    const ua = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Mobile Safari/537.36';
+    const l = await newPage(browser, { viewport: { width: 390, height: 844 }, touch: true, ua, user: { uid: 'u_pe_long', email: 'plan@example.com' }, store: { 'users/u_pe_long/thesis/main': peDoc({
+      chapters: Array.from({ length: 16 }, (_, i) => ({ id: `t${i + 1}`, title: `Chapitre ${i + 1}`, expanded: true, targetPages: 5, writtenPages: 0, subsections: [] })) }) } });
+    await l.page.goto(BASE);
+    await l.page.waitForSelector('.chapter-card');
+    await l.page.tap('#planEditBtn');
+    await l.page.waitForTimeout(500);
+    const hand = await l.ctx.newCDPSession(l.page);
+    const hold = (type, x, y) => hand.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+    const ids = () => l.page.$$eval('#peList > .pe-ch:not(.pe-drag)', els => els.map(e => e.dataset.id));      // sans la copie qui suit le doigt
+    const [g, f] = [await l.page.locator('#planModal [data-id="t3"] > .pe-box .pe-grip').boundingBox(), await l.page.locator('#peFoot').boundingBox()];
+    const [x, y, z] = [g.x + g.width / 2, g.y + g.height / 2, f.y + f.height / 2];
+    await hold('touchStart', x, y);
+    for (let i = 1; i <= 12; i++) { await hold('touchMove', x, y + ((z - y) * i) / 12); await l.page.waitForTimeout(25); }
+    for (let i = 0; i < 60 && (await ids()).pop() !== 't3'; i++) { await hold('touchMove', x, z + (i % 2)); await l.page.waitForTimeout(100); }
+    await hold('touchEnd');
+    await l.page.waitForTimeout(300);
+    assert.equal((await ids()).slice(-2).join(' '), 't16 t3');
+    await l.page.tap('#peUndo');                                          // le geste fini, les boutons répondent de nouveau
+    assert.equal((await ids()).slice(1, 4).join(' '), 't2 t3 t4');
+    assert.deepEqual(l.page._errors, []);
+    await l.ctx.close();
+
     // À la souris, la poignée se montre au survol et déplace ; le message permet de revenir en arrière
     const o = await newPage(browser, { user: { uid: 'u_pe_souris', email: 'plan@example.com' }, store: { 'users/u_pe_souris/thesis/main': peDoc() } });
     await o.page.goto(BASE);

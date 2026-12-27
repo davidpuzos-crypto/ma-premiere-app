@@ -365,18 +365,22 @@ export function createPlanEdit(ctx) {
   }
 
   /* ---------- glisser ---------- */
+  /** Le temps du geste, les boutons du bas laissent passer le doigt : la liste défile dessous, et la ligne descend jusqu'à la dernière place. */
+  const held = on => box.classList.toggle('pe-held', on);
   function sort() {
     sorts.forEach(s => s.destroy());
     sorts = [];
+    held(false);
     if (!window.Sortable || fresh || paste) return;
-    const opts = { handle: '.pe-grip', animation: 150, ghostClass: 'pe-ghost', dragClass: 'pe-drag', scroll: true, scrollSensitivity: 60, scrollSpeed: 14, fallbackTolerance: 3, emptyInsertThreshold: 27 };
+    const opts = { onStart: () => held(true), handle: '.pe-grip', animation: 150, ghostClass: 'pe-ghost', dragClass: 'pe-drag', scroll: true, scrollSensitivity: 60, scrollSpeed: 14, fallbackTolerance: 3, emptyInsertThreshold: 27 };
     sorts.push(new window.Sortable($('peList'), {
       ...opts, draggable: '.pe-ch',
-      onEnd(e) { if (e.oldDraggableIndex !== e.newDraggableIndex) move(e.item.dataset.id, () => P.placeChapter(list(), e.item.dataset.id, e.newDraggableIndex)); },
+      onEnd(e) { held(false); if (e.oldDraggableIndex !== e.newDraggableIndex) move(e.item.dataset.id, () => P.placeChapter(list(), e.item.dataset.id, e.newDraggableIndex)); },
     }));
     $('peList').querySelectorAll('.pe-subs').forEach(ol => sorts.push(new window.Sortable(ol, {
       ...opts, group: 'pe-subs', draggable: '.pe-sub',
       onEnd(e) {
+        held(false);
         if (e.from === e.to && e.oldDraggableIndex === e.newDraggableIndex) return;
         carry(e.item.dataset.id, e.to.dataset.ch, e.newDraggableIndex);
       },
