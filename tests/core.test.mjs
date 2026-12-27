@@ -477,6 +477,24 @@ assert.deepEqual(C.parsePlanText('1.\tIntroduction\t3\n2.\tCadre\t9\n2.1\tNotion
   [['1. Introduction', 0, []], ['2. Cadre', 0, [['2.1 Notions', 0]]], ['3. Méthode', 0, []]]);
 assert.deepEqual(C.parsePlanText('Introduction\t10\nCadre\t40\nMéthode\t25').map(c => [c.title, c.target]), [['Introduction', 10], ['Cadre', 40], ['Méthode', 25]]);
 assert.deepEqual(C.parsePlanText('   \n'), []);
+// Un plan numéroté, tout au même bord : ce qui repart de 1 (ou de A) sous des titres qui se suivent, ce sont leurs sous-parties
+{
+  const read = t => C.parsePlanText(t).map(c => c.title + (c.subs.length ? ` [${c.subs.map(s => s.title).join(', ')}]` : '')).join(' | ');
+  const stage = 'Intro\nI Présentation de l\'entreprise\n1 historique\n2 services\nII Mes missions\n1 accueil\n2 stocks\n3 site web\nIII Analyse\nConclusion\nAnnexes';
+  assert.equal(read(stage), 'Intro | I Présentation de l\'entreprise [1 historique, 2 services] | II Mes missions [1 accueil, 2 stocks, 3 site web] | III Analyse | Conclusion | Annexes');
+  for (const sign of ['.', ')', ' -', '/', '°']) assert.deepEqual(C.parsePlanText(stage.replace(/^([IVX]+|\d)(?= )/gm, `$1${sign}`)).map(c => c.subs.length), [0, 2, 3, 0, 0, 0], `« I${sign} »`);
+  assert.equal(read('A. Cadre\n1. Lois\n2. Usages\nB. Terrain (30 p.)\n1. Lieux'), 'A. Cadre [1. Lois, 2. Usages] | B. Terrain [1. Lieux]');
+  assert.equal(read('Introduction\n1. Contexte\nI. Droit\n1. Lois\nII. Pratique'), 'Introduction [1. Contexte] | I. Droit [1. Lois] | II. Pratique');
+  // Trois étages : le troisième est trop fin pour le suivi, comme 1.2.1
+  assert.equal(read('I. Droit\nA. Lois\n1. Code\n2. Décret\nB. Usages\nII. Pratique\nA. Lieux\nB. Temps\nC. Gestes\nConclusion'), 'I. Droit [A. Lois, B. Usages] | II. Pratique [A. Lieux, B. Temps, C. Gestes] | Conclusion');
+  // Rien de cela : tout reste au même étage
+  for (const flat of ['1 Intro\n2 Méthode\n3 Résultats', 'La guerre de 14 18\nLes 3 mousquetaires', 'I. Droit\n1. Lois\n2. Usages\nII. Pratique\n3. Lieux', 'I. Droit\nII. Pratique\nA. Questionnaire\nB. Grille',
+    '1. Droit\n2. Pratique\nA. Questionnaire\nB. Grille', 'I. Droit\n1. Lois\n2. Usages', 'A la campagne\n1 an plus tard\nL\'hiver', '1. Avant\nI. Droit\n1. Lois\nII. Pratique']) {
+    assert.equal(read(flat), flat.replace(/\n/g, ' | '));
+  }
+  // Un retrait dit déjà les étages : il fait foi
+  assert.equal(read('I. Droit\n  A. Lois\n  B. Usages\nII. Pratique\n  1. Lieux'), 'I. Droit [A. Lois, B. Usages] | II. Pratique [1. Lieux]');
+}
 console.log('core.js : plan saisi OK');
 
 /* ============================================================
