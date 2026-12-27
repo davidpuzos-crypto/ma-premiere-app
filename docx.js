@@ -139,10 +139,10 @@ export async function parseDocumentFile(file, opts = {}) {
     const zip = await openArchive(buf);
     const read = p => zip.text(p).catch(e => { throw e instanceof DocxError ? e : new DocxError('bad-xml'); });
     if (zip.has('word/document.xml')) {
-      const [docXml, stylesXml, appXml, footXml, endXml, themeXml, relsXml, coreXml] = await Promise.all([
+      const [docXml, stylesXml, appXml, footXml, endXml, themeXml, relsXml, coreXml, settingsXml] = await Promise.all([
         read('word/document.xml'), read('word/styles.xml'), read('docProps/app.xml'),
         read('word/footnotes.xml'), read('word/endnotes.xml'), read('word/theme/theme1.xml'),
-        read('word/_rels/document.xml.rels'), zip.text('docProps/core.xml').catch(() => null),
+        read('word/_rels/document.xml.rels'), zip.text('docProps/core.xml').catch(() => null), zip.text('word/settings.xml').catch(() => null),
       ]);
       // En-têtes et pieds de page : s'ils débordent de la marge, ils réduisent la hauteur utile des pages
       const parts = {};
@@ -153,7 +153,7 @@ export async function parseDocumentFile(file, opts = {}) {
         const target = /\bTarget="([^"]+)"/.exec(m[0]);
         if (id && target) parts[id[1]] = await read(target[1].startsWith('/') ? target[1].slice(1) : `word/${target[1]}`);
       }
-      return dated(await analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeXml, parts, pdf: opts.pdf || null, tune: opts.tune, planTitles: opts.planTitles }), coreXml);
+      return dated(await analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeXml, settingsXml, parts, pdf: opts.pdf || null, tune: opts.tune, planTitles: opts.planTitles }), coreXml);
     }
     if (zip.has('content.xml')) {
       const [contentXml, stylesXml, metaXml, mime] = await Promise.all([read('content.xml'), read('styles.xml'), read('meta.xml'), read('mimetype')]);
@@ -296,8 +296,9 @@ const NO_NOTES = { foot: new Map(), end: new Map(), footText: new Map(), endText
 /**
  * Parcourt un élément et accumule son texte visible.
  * - mc:Fallback ignoré (doublon des zones de texte)
- * - texte supprimé / déplacé (suivi des modifications) ignoré
+ * - texte supprimé / déplacé (suivi des modifications) ignoré, texte masqué aussi
  * - appels de notes : on ajoute les mots de la note
+ * - acc.boxes : les zones de texte y vont à part (ancrées dans un titre, elles n'en font pas partie)
  */
 function collect(el, acc, notes) {
   for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
@@ -308,6 +309,8 @@ function collect(el, acc, notes) {
       if (ln === 'tab' || ln === 'br' || ln === 'cr') { acc.text.push(' '); continue; }
       if (ln === 'noBreakHyphen') { acc.text.push('-'); continue; }
       if (ln === 'del' || ln === 'moveFrom' || ln === 'delText' || ln === 'instrText' || ln === 'rPr' || ln === 'pPr') continue;
+      if (ln === 'r') { const rPr = wchild(c, 'rPr'); const van = rPr && wchild(rPr, 'vanish'); if (van && isOn(van)) continue; }
+      if (acc.boxes && (ln === 'drawing' || ln === 'pict' || ln === 'object')) { const box = { text: [], notes: 0 }; collect(c, box, notes); acc.boxes.push(box.text.join('')); acc.notes += box.notes; continue; }
       if (ln === 'footnoteReference' || ln === 'endnoteReference') {
         const foot = ln === 'footnoteReference';
         const id = wattr(c, 'id');
@@ -619,6 +622,7 @@ function layoutParagraph(p, L, tableKey) {
   };
   if (pp.num) { b.num = 1; if (direct && direct.il === undefined && base.p.il === undefined) b.il = 36; }
   if (pp.jc === 'center') b.jc = 'center';
+  if (pp.jc === 'both' && L.tight) b.jf = 1;
   if (pp.kn) b.kn = 1;
   if (pp.kl) b.kl = 1;
   if (pp.pb) b.pb = 1;
@@ -663,12 +667,13 @@ function layoutParagraph(p, L, tableKey) {
           case 'cr': event({ k: 'br' }); break;
           case 'noBreakHyphen': text('‑', rp); break;
           case 'sym': text('•', rp); break;
-          case 'lastRenderedPageBreak': if (!L.inNote) { event({ k: 'mk' }); L.marks++; } break;
+          case 'lastRenderedPageBreak': if (!L.inNote || L.inNote === 'end') { event({ k: 'mk' }); L.marks++; } break;
           case 'footnoteReference':
           case 'endnoteReference': {
             if (L.inNote) break;
             const el = (ln === 'footnoteReference' ? L.noteEls.foot : L.noteEls.end).get(wattr(c, 'id'));
             if (!el) break;
+            if (ln === 'endnoteReference') { L.ends.push(...noteBlocks(el, L, 'end')); break; }       // une note de fin se lit après le texte, pas en bas de cette page
             (b.notes || (b.notes = [])).push(noteBlocks(el, L));
             event({ k: 'fn', n: b.notes.length - 1 });
             break;
@@ -711,10 +716,10 @@ function layoutParagraph(p, L, tableKey) {
   return b;
 }
 
-function noteBlocks(el, L) {
+function noteBlocks(el, L, kind = true) {
   const out = [];
   const was = L.inNote;
-  L.inNote = true;
+  L.inNote = kind;
   for (let c = el.firstElementChild; c; c = c.nextElementSibling) {
     if (c.namespaceURI !== W_NS) continue;
     if (c.localName === 'p') out.push(layoutParagraph(c, L, ''));
@@ -810,7 +815,7 @@ const A4_SECTION = { w: 595.3, h: 841.9, mt: 70.9, mb: 70.9, ml: 70.9, mr: 70.9 
 /* ------------------------------------------------------------
    Analyse principale
 ------------------------------------------------------------ */
-export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeXml, parts, pdf, tune, planTitles }) {
+export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeXml, settingsXml, parts, pdf, tune, planTitles }) {
   const parser = new DOMParser();
   const doc = parser.parseFromString(docXml, 'application/xml');
   if (doc.getElementsByTagName('parsererror').length) throw new DocxError('bad-xml');
@@ -833,7 +838,9 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
     : !appXml && /w:rsidRDefault="00000000"/.test(docXml.slice(0, 40000)) ? 'gdocs' : 'other';
   const L = {
     styles, theme, cache: new Map(), noteEls: { foot: foot.els, end: end.els }, inNote: false,
-    sec: 0, colW: 450, marks: 0, chars: new Map(), spacing: new Map(),
+    sec: 0, colW: 450, marks: 0, chars: new Map(), spacing: new Map(), ends: [],
+    // Depuis Word 2013, une ligne justifiée resserre ses espaces pour faire entrer un mot de plus. Un document resté en « mode de compatibilité », non
+    tight: gen !== 'gdocs' && +(/\bw:val="(\d+)"/.exec((/<w:compatSetting\b[^>]*"compatibilityMode"[^>]*>/.exec(settingsXml || '') || [''])[0]) || [0, 0])[1] >= 15,
   };
 
   // En-tête ou pied de page (identifiant de relation → blocs de mise en page)
@@ -908,12 +915,17 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
       sect = wchild(pPr, 'sectPr');
     }
     const block = layoutParagraph(p, L, '');
-    blocks.push(block);
+    // Retiré ou masqué jusqu'à sa marque de fin (suivi des modifications) : il ne prend plus de place
+    const mark = pPr && wchild(pPr, 'rPr');
+    const gone = !!mark && !block.r.length && !sect && ['del', 'moveFrom', 'vanish'].some(k => wchild(mark, k));
+    if (!gone) blocks.push(block);
     if (sect) { L.sec = Math.min(L.sec + 1, sections.length - 1); L.colW = colWidth(L.sec); }
     if (level === -1) return; // entrées de table des matières : elles occupent des pages, mais ne sont pas du texte rédigé
     const acc = { text: [], notes: 0, noteText: [] };
+    if (level > 0) acc.boxes = [];
     collect(p, acc, notes);
     const text = acc.text.join('').replace(/\s+/g, ' ').trim();
+    for (const t of acc.boxes || []) { acc.notes += countWords(t); if (/\S/.test(t)) acc.noteText.push(t); }
     recs.push({ level: level > 0 && text ? level : 0, text, words: countWords(text), notes: acc.notes, noteText: acc.noteText, block, el: p });
   };
 
@@ -948,6 +960,7 @@ export function analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeX
   };
 
   for (const c of body.children) handleBlock(c);
+  for (const nb of L.ends) blocks.push({ ...nb, s: L.sec });
 
   // Pas de styles de titre (ou un seul, le titre du document) : les titres se reconnaissent à leur mise en forme
   let headingSource = 'styles';
@@ -1203,6 +1216,7 @@ function odfStyles(docs) {
           if (fs) { if (/%$/.test(fs)) o.pct = parseFloat(fs) / 100; else if (odfLen(fs) > 0) o.size = odfLen(fs); }
           const fw = c.getAttributeNS(ODF_FO, 'font-weight');
           if (fw) o.bold = fw === 'bold' || parseInt(fw, 10) >= 600;
+          if (c.getAttributeNS(ODF_TEXT, 'display') === 'none') o.hide = true;
         }
       }
       // Les styles automatiques (content.xml) priment sur un style nommé de même nom ; à nom égal par famille, le paragraphe d'abord
@@ -1233,6 +1247,7 @@ function odfStyles(docs) {
       if (st.size) { out.size = st.size; if (text) out.pct = 0; }
       else if (st.pct) { if (text) out.pct = (up.pct || 1) * st.pct; else out.size = up.size * st.pct; }
       if (st.bold !== undefined) out.bold = st.bold;
+      if (st.hide) out.hide = true;
       if (!text) {
         if (st.center !== undefined) out.center = st.center;
         if (/^(contents|index|table of|table des|sommaire)/.test(label)) out.level = 0;
@@ -1274,15 +1289,18 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
   let afterBreak = false;  // le paragraphe précédent demandait un saut après lui
   const hardBreak = () => { if (placed) atoms.push({ brk: 'hard' }); };
   const weigh = (w, rec) => { if (w > 0 || rec) { atoms.push(rec ? { w, rec } : { w }); placed = true; } };
+  let ends = 0;            // notes de fin : composées après le texte, sans saut de page dans le fichier
 
   /** Texte d'un paragraphe (ou d'une cellule…), avec l'allure de ses caractères et les sauts de page tombés dedans. */
   const read = (el, st, sink) => {
     for (let c = el.firstChild; c; c = c.nextSibling) {
-      if (c.nodeType === 3) { sink.text(c.nodeValue, st); continue; }
+      if (c.nodeType === 3) { if (!st.hide) sink.text(c.nodeValue, st); continue; }
       if (c.nodeType !== 1) continue;
       const ln = c.localName;
       if (c.namespaceURI === ODF_TEXT) {
         if (ln === 'soft-page-break') { sink.brk(); continue; }
+        // Ses mots comptent là où elle est appelée ; sa place, elle, est à la fin
+        if (ln === 'note' && c.getAttributeNS(ODF_TEXT, 'note-class') === 'endnote') { ends++; read(c, st, { text: (t, cs) => sink.text(t, cs, true), brk: () => {}, extra: () => {} }); continue; }
         if (ln === 's') { sink.text(' '.repeat(Math.min(40, parseInt(c.getAttributeNS(ODF_TEXT, 'c') || '1', 10) || 1)), st); continue; }
         if (ln === 'tab' || ln === 'line-break') { sink.text(' ', st); continue; }
         if (ln === 'note-citation' || ODF_SKIP.has(ln)) continue;        // appel de note : seul le corps de la note compte
@@ -1312,8 +1330,9 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
     let first = true;
     const flush = () => { weigh(pieceW + (first ? 60 : 0), first ? rec : null); first = false; pieceW = 0; };
     read(el, st, {
-      text: (s, cs) => {
+      text: (s, cs, away) => {
         parts.push(s);
+        if (away) return;
         const n = s.replace(/\s/g, '').length;
         if (!n) { pieceW += s.length; return; }
         chars += n;
@@ -1357,7 +1376,9 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
           odfText(c, acc);
           const t = acc.join('');
           out.push(t);
-          weigh(t.length * 1.3 + 50);
+          // Une rangée à cheval sur deux pages porte ses sauts dans ses cellules
+          const cut = Math.max(0, ...[...c.children].map(x => x.getElementsByTagNameNS(ODF_TEXT, 'soft-page-break').length));
+          for (let k = 0; k <= cut; k++) { weigh((t.length * 1.3 + 50) / (cut + 1)); if (k < cut) atoms.push({ brk: 'soft' }); }
         } else if (c.localName === 'table-header-rows' || c.localName === 'table-rows' || c.localName === 'table-row-group') rows(c);
       }
     };
@@ -1430,6 +1451,7 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
     if (metaPages) {
       const d = metaPages - total;
       if (Math.abs(d) <= Math.max(1, total * 0.04)) { /* concordant */ }
+      else if (d > 0 && ends) total = metaPages;                                          // les pages des notes de fin, après le texte
       else if (d > 0 && d <= br.hard) { scale = metaPages / total; total = metaPages; }   // pages blanches insérées (chapitres en belle page)
       else ok = false;
     }
@@ -1457,8 +1479,8 @@ export function analyzeOdt({ contentXml, stylesXml, metaXml, planTitles, doc: gi
 
 /** Allure d'un passage (text:span) : celle du paragraphe, corrigée par le style de caractères. */
 function mergeLook(st, span) {
-  if (!span.size && !span.pct && span.bold === undefined) return st;
-  return { ...st, size: span.size || (span.pct ? st.size * span.pct : st.size), bold: span.bold === undefined ? st.bold : span.bold };
+  if (!span.size && !span.pct && span.bold === undefined && !span.hide) return st;
+  return { ...st, hide: st.hide || span.hide, size: span.size || (span.pct ? st.size * span.pct : st.size), bold: span.bold === undefined ? st.bold : span.bold };
 }
 
 function odfText(el, out) {

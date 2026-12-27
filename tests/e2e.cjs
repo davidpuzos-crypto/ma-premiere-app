@@ -1242,6 +1242,62 @@ async function begin(page, type, way) {
   });
 
   /* ------------------------------------------------------------ */
+  await test('Word et LibreOffice au plus juste : texte masqué ou retiré, zone dans un titre, notes de fin, rangée à cheval sur deux pages, lignes justifiées', async () => {
+    const { ctx, page } = await newPage(browser);
+    await page.goto(BASE);
+    const r = await page.evaluate(async base => {
+      const { analyzeDocx, analyzeOdt } = await import(base + 'docx.js');
+      const W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape"';
+      const t = (s, pr = '') => `<w:r>${pr ? `<w:rPr>${pr}</w:rPr>` : ''}<w:t xml:space="preserve">${s}</w:t></w:r>`;
+      const p = (x, pr = '') => `<w:p>${pr ? `<w:pPr>${pr}</w:pPr>` : ''}${x}</w:p>`;
+      const h = (s, more = '') => p(t(s) + more, '<w:outlineLvl w:val="0"/>');
+      const words = (n, k = 0) => Array.from({ length: n }, (_, i) => ['le', 'terrain', 'demande', 'du', 'temps', 'et', 'de', 'la', 'patience', 'avant', 'chaque', 'entretien'][(i * 7 + k) % 12]).join(' ') + '.';
+      const text = (n, pr = '', k = 0) => Array.from({ length: n }, (_, i) => p(t(words(90, i + k)), pr)).join('');
+      const docx = async (body, more = {}) => { const a = await analyzeDocx({ docXml: `<w:document ${W}><w:body>${body}<w:sectPr/></w:body></w:document>`, ...more }); return { words: a.totalWords, pages: Math.round(a.totalPages * 100) / 100, seg: a.segments.map(x => [x.title, x.words]) }; };
+      const mode = v => ({ settingsXml: `<w:settings ${W}><w:compat><w:compatSetting w:name="compatibilityMode" w:uri="http://schemas.microsoft.com/office/word" w:val="${v}"/></w:compat></w:settings>` });
+      const base0 = h('Introduction') + text(30) + h('Méthode') + text(30, '', 5);
+      const out = { plain: await docx(base0) };
+      // Un paragraphe masqué, et vingt paragraphes retirés en suivi des modifications : ni mots, ni place
+      out.hidden = await docx(base0 + p(t(words(200), '<w:vanish/>')) + p(t(words(9), '<w:vanish w:val="0"/>')));
+      out.cut = await docx(base0 + Array.from({ length: 60 }, () => p(`<w:del w:id="1"><w:r><w:delText>${words(90)}</w:delText></w:r></w:del>`, '<w:rPr><w:del w:id="2"/></w:rPr>')).join(''));
+      // Une zone de texte ancrée dans un titre : ses mots comptent, le titre reste le titre
+      const box = `<w:r><w:drawing><wps:txbx><w:txbxContent>${p(t('Une remarque posée dans la marge'))}</w:txbxContent></wps:txbx></w:drawing></w:r>`;
+      out.box = await docx(h('Introduction') + text(30) + h('Méthode', box) + text(30, '', 5));
+      // Des notes de fin : elles se lisent après le texte, et leurs mots comptent là où elles sont appelées
+      const call = i => `<w:r><w:endnoteReference w:id="${i}"/></w:r>`;
+      const notes = `<w:endnotes ${W}>${Array.from({ length: 30 }, (_, i) => `<w:endnote w:id="${i + 1}">${text(1, '', i)}</w:endnote>`).join('')}</w:endnotes>`;
+      out.ends = await docx(h('Introduction') + Array.from({ length: 30 }, (_, i) => p(t(words(90, i)) + call(i + 1))).join('') + h('Méthode') + text(30, '', 5), { endXml: notes });
+      // Texte justifié : un Word récent resserre les espaces, un document resté en mode de compatibilité non
+      const both = '<w:jc w:val="both"/>';
+      const long = h('Introduction') + Array.from({ length: 400 }, (_, i) => p(t(words(60 + (i * 7) % 53, i)), both)).join('');
+      out.tight = [await docx(long, mode(15)), await docx(long, mode(14)), await docx(long)].map(x => x.pages);
+      // LibreOffice : un grand tableau dont chaque rangée passe d'une page à l'autre, puis des notes de fin
+      const O = ['office', 'text', 'table', 'style', 'fo'].map(k => `xmlns:${k}="urn:oasis:names:tc:opendocument:xmlns:${k === 'fo' ? 'xsl-fo-compatible' : k}:1.0"`).join(' ');
+      const op = s => `<text:p>${s}</text:p>`;
+      const pages = (n, k = 0) => Array.from({ length: n }, (_, i) => `${i ? '<text:soft-page-break/>' : ''}${Array.from({ length: 5 }, (_, j) => op(words(90, i + j + k))).join('')}`).join('');
+      const oh = s => `<text:h text:outline-level="1">${s}</text:h>`;
+      const cell = k => `<table:table-cell>${op(words(300, k))}<text:p>${words(60, k)}<text:soft-page-break/>${words(200, k)}</text:p></table:table-cell>`;
+      const odt = async (body, n) => { const a = await analyzeOdt({ contentXml: `<office:document-content ${O}><office:body><office:text>${body}</office:text></office:body></office:document-content>`, metaXml: `<x meta:page-count="${n}"/>` }); return { src: a.pageSource, words: a.totalWords, pages: a.totalPages, seg: a.segments.map(x => [x.title, Math.round(x.pages * 10) / 10, x.words]) }; };
+      out.table = await odt(oh('Introduction') + pages(3) + oh('Analyse') + `<table:table>${Array.from({ length: 6 }, (_, i) => `<table:table-row>${cell(i)}${cell(i + 1)}</table:table-row>`).join('')}</table:table>`, 9);
+      const note = i => `<text:note text:note-class="endnote"><text:note-citation>${i}</text:note-citation><text:note-body>${op(words(90, i))}</text:note-body></text:note>`;
+      const noted = oh('Introduction') + pages(3) + `<text:p>${Array.from({ length: 12 }, (_, i) => note(i)).join('')}</text:p>` + oh('Analyse') + pages(3, 4);
+      out.odtEnds = await odt(noted, 9);
+      return out;
+    }, BASE);
+    const seg = x => Object.fromEntries(x.seg);
+    assert.deepEqual([r.hidden.words - r.plain.words, r.hidden.pages], [9, r.plain.pages], 'le texte masqué ne compte ni mots ni place');
+    assert.deepEqual([r.cut.words, r.cut.pages], [r.plain.words, r.plain.pages], 'les paragraphes retirés non plus');
+    assert.deepEqual([r.box.seg.map(x => x[0]), seg(r.box)['Méthode'] - seg(r.plain)['Méthode']], [['Introduction', 'Méthode'], 6]);
+    assert.equal(seg(r.ends).Introduction - seg(r.plain).Introduction, 30 * 90, 'les mots des notes de fin comptent là où elles sont appelées');
+    assert.ok(r.ends.pages >= r.plain.pages + 2, `les notes de fin prennent des pages après le texte : ${r.ends.pages}, sans elles ${r.plain.pages}`);
+    assert.ok(r.tight[0] < r.tight[1] - 0.4 && r.tight[1] === r.tight[2], `justifié, Word récent : ${r.tight}`);
+    assert.deepEqual([r.table.src, r.table.pages, r.table.seg[1][1] > 6], ['word', 9, true], 'une page par rangée : les sauts des cellules sont lus');
+    assert.deepEqual([r.odtEnds.src, r.odtEnds.pages], ['word', 9], 'les pages des notes de fin, après le texte');
+    assert.ok(r.odtEnds.seg[0][1] < 3.5, `l'introduction garde ses trois pages : ${r.odtEnds.seg}`);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('LibreOffice (.odt) : la pagination enregistrée dans le fichier, exacte, comme pour Word', async () => {
     const uid = 'u_odt';
     const ODT = 'application/vnd.oasis.opendocument.text';
