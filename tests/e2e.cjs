@@ -20715,6 +20715,31 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await o.ctx.close();
   });
 
+  await test('Le plan suit le document : une section change de chapitre, un chapitre se coupe en deux ; ce que l\'on a rangé soi-même reste', async () => {
+    const o = await linkOpen('u_change');
+    const A = ['Introduction', 2], C = ['Conclusion', 1];
+    const doc = (revue, terrain, chiffres) => [A, ['Revue', 0, revue], ...terrain, ['Résultats', 0, chiffres], C];
+    const [auteurs, lois, lieu, gens, grille, limites, chiffres, paroles] = [['Auteurs', 4], ['Lois', 3], ['Le lieu', 3], ['Les gens', 2], ['La grille', 4], ['Les limites', 1], ['Les chiffres', 3], ['Les paroles', 2]];
+    const all = ['Terrain et méthode', 0, [lieu, gens, grille, limites]];
+    let d = await linkFirst(o, doc([auteurs, lois], [all], [chiffres, paroles]), 90);
+    const goals = x => Object.fromEntries(x.chapters.flatMap(c => c.subsections.map(s => [s.id, s.targetPages])));
+    const were = goals(d), revue = d.chapters[1].id;
+    // 1. « Lois » passe dans « Résultats » : au plan aussi, à sa place, avec ses pages prévues. Rien n'est écrit
+    d = await o.give('memoire.docx', doc([auteurs], [all], [chiffres, lois, paroles]));
+    assert.deepEqual([pagesOf(d), goals(d), dayNet(d), target(d)], ['Introduction 2 | Revue [Auteurs 4] | Terrain et méthode [Le lieu 3, Les gens 2, La grille 4, Les limites 1] | Résultats [Les chiffres 3, Lois 3, Les paroles 2] | Conclusion 1', were, [0, 0], 90]);
+    await planSays(o.page, /^«\sLois\s» est maintenant dans «\sRésultats\s», comme dans votre document\. Votre objectif reste 90\spages\.$/);
+    // 2. « Terrain et méthode » se coupe en deux, et une page s'écrit : le chapitre neuf entre au plan avec ses sections
+    d = await o.give('memoire.docx', doc([auteurs], [['Le terrain', 0, [lieu, gens]], ['La méthode', 0, [['La grille', 5], limites]]], [chiffres, lois, paroles]));
+    assert.deepEqual([pagesOf(d), goals(d), dayNet(d), target(d)], ['Introduction 2 | Revue [Auteurs 4] | Le terrain [Le lieu 3, Les gens 2] | La méthode [La grille 5, Les limites 1] | Résultats [Les chiffres 3, Lois 3, Les paroles 2] | Conclusion 1', were, [1, 0], 90]);
+    await planSays(o.page, /^2 parties sont maintenant dans «\sLa méthode\s», comme dans votre document\./);
+    // 3. Rangée par la personne dans « Revue », « Les paroles » y reste, où que le document la mette ensuite
+    await planDo(o.page, d.chapters[4].subsections[2].id, '[data-pe="into"]', `[data-pe="goto"][data-v="${revue}"]`);
+    d = await o.give('memoire.docx', doc([auteurs], [['Le terrain', 0, [lieu, gens]], ['La méthode', 0, [['La grille', 5], limites, paroles]]], [chiffres, lois]));
+    assert.deepEqual([pagesOf(d), goals(d), dayNet(d)], ['Introduction 2 | Revue [Auteurs 4, Les paroles 2] | Le terrain [Le lieu 3, Les gens 2] | La méthode [La grille 5, Les limites 1] | Résultats [Les chiffres 3, Lois 3] | Conclusion 1', were, [1, 0]]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+  });
+
   await test('Une partie laissée de côté ou retirée du plan : ni « coupée » ni « écrite », et ce que l\'on y note à la main reste', async () => {
     const o = await linkOpen('u_cote');
     const { page, last, give } = o;

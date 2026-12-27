@@ -107,7 +107,7 @@ import { parseDocumentFile, parsePasted, analyzePdf, parseProjectFiles } from '.
 import { parseLink, loneLink, gdocKey, dispositionName, shortHash } from './links.js';
 import { buildOutline, countWords } from './outline.js';
 import { alreadyThere, comparePrints, joinPrints, keepCut, likeness, partIds, pickPrints, printsId, printWords, tally, wordsBack } from './prints.js';
-import { carry, COMMON, leadOf, pairUp, partsOf, rebuild, recall, tellApart } from './parties.js';
+import { carry, COMMON, leadOf, pairUp, partsOf, rebuild, recall, rehome, tellApart } from './parties.js';
 import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, pendingDate, seenOf, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
 import {
   typo, footnoteOfDay, otherFootnote, noteKey, captionFor, gradeFor, nextGrade, todayLine, reachedLine, firstLine,
@@ -6270,7 +6270,7 @@ function docxText(m) {
     return;
   }
   const text = joinPrints(base, base.rest);
-  const old = base.names.map(([title, at, why], i) => ({ i, title, up: at < 0 ? '' : base.names[at][0] || '#', why, id: base.ids[i] || '' }));
+  const old = base.names.map(([title, at, why], i) => ({ i, title, up: at < 0 ? '' : base.names[at][0] || '#', why, id: base.ids[i] || '', at, home: at < 0 ? '' : base.ids[at] || '' }));
   const was = once(i => tally(text, s => s === i || base.names[s][1] === i));
   const now = once(i => tally(m.text, s => s === i || m.nodes[s].r === m.nodes[i].n));
   const index = new Map(m.nodes.map((x, i) => [x, i]));
@@ -6352,6 +6352,10 @@ function docxPair(m) {
     m.took = docxTaken(m);
   }
   docxBefore(m);
+  // Une section change de chapitre au plan comme dans le document ; pas quand ses titres sont devinés (une ligne en gras n'est pas toujours un
+  // chapitre), ni dans un groupe, où le plan est à tous, ni quand son texte est aussi dans l'éditeur
+  const guessed = m.res.headingSource === 'layout' && m.res.kind !== 'pdf';
+  rehome(plan, m.rows, known && !guessed && !state.group ? m.past : null, id => typeof state.writer.own[id] === 'boolean');
   for (const r of m.rows) r.lead = docxLead(m, r);
   computeDocxTargets(m);
   evaluateDocx(m);
@@ -6770,6 +6774,7 @@ function docxPlan(m, chapters) {
     }
   }
   if (was) { Groupe.afterReading(out.chapters, m.key, was, out.covered); out.cleared = []; }
+  for (const x of out.moved) for (const [id, n] of [[x.from, -x.target], [x.to, x.target]]) if (goals.has(id)) goals.set(id, goals.get(id) + n);      // ses pages prévues l'ont suivie
   const plus = out.added.filter(x => !x.split).map(x => x.id);
   const wish = new Map(m.nodes.filter(x => x.n.at && x.n.wish).map(x => [x.n.at, x.n.wish]));
   const before = new Map(leavesOf(out.chapters).map(x => [x.id, plus.includes(x.id) && wish.get(x.id) ? wish.get(x.id) : x.targetPages || 0]));
@@ -7239,7 +7244,7 @@ function applyDocx(m, quick) {
   const again = docxAgain(m);
   if (again.size) markFound(state, id => again.has(id));
   const act = Math.round((grown - already - lateP) * 100) / 100;
-  const quiet = ['renamed', 'added', 'gone', 'instead'].every(k => !m.out[k].length);
+  const quiet = ['renamed', 'added', 'gone', 'moved', 'instead'].every(k => !m.out[k].length);
   const same = quick && pageDelta === 0 && grown === 0 && !reworkP && !cutP && quiet;
   _aside = same ? docxAside(m) || _aside : '';
 
@@ -7340,7 +7345,7 @@ function applyDocx(m, quick) {
     : work ? `${work} ${when}`
     : some ? `${signedPages(act)} ${when}`
     : pageDelta ? signedPages(pageDelta)
-    : named.length ? (named.length > 1 ? `${named.length} titres mis à jour` : 'titre mis à jour') : 'tout est à jour';
+    : named.length ? (named.length > 1 ? `${named.length} titres mis à jour` : 'titre mis à jour') : out.moved.length ? 'plan mis à jour' : 'tout est à jour';
   // Où : la partie qui a bougé, ou leur nombre (le détail est dans les mises à jour précédentes)
   const where = m.replace || !m.known ? '' : changes.length === 1 ? ` · ${trunc(changes[0][0], 30)}` : changes.length > 1 ? ` · ${changes.length} parties`
     : named.length === 1 && !some && !work && !pageDelta ? ` · ${trunc(named[0].to, 30)}` : '';
@@ -7371,16 +7376,20 @@ function tellPlan(m, out) {
   const plus = out.added.filter(x => !x.split);
   const named = out.renamed.filter(x => x.how === 'place');      // reconnue à son titre ou à son texte : rien à dire
   const less = out.gone.filter(x => x.pages > 0);
-  const n = plus.length + named.length + less.length;
+  const { moved } = out;
+  const n = plus.length + named.length + less.length + moved.length;
   if (!n) return;
   const same = out.total > 0 ? ` Votre objectif reste ${fmtInt(out.total)}\u00A0${pageWord(out.total)}.` : '';
   const say = (msg, action) => announce(msg, '', { key: 'docx-plan', duration: action ? 14000 : 9000, ...(action ? { action } : {}) });
   const q = t => `« ${trunc(t, 44)} »`;
   const aim = out.aim ? [...out.aim.values()].reduce((a, b) => a + b, 0) : 0;
   const more = plus.length && aim > out.total ? { label: `Viser ${fmtInt(aim)} pages`, fn: () => docxAim(out.aim, aim) } : null;
-  if (n > 1) {
+  if (moved.length === n && moved.every(x => x.to === moved[0].to)) {
+    const at = Plan.find(state.chapters, moved[0].to);
+    say(`${n > 1 ? `${n} parties sont` : `${q(moved[0].title)} est`} maintenant dans ${q(at ? at.ch.title : '')}, comme dans votre document.${same}`);
+  } else if (n > 1) {
     const s = l => (l.length > 1 ? 's' : '');
-    const bits = [plus.length && [plus, 'de plus'], named.length && [named, `renommée${s(named)}`], less.length && [less, 'en moins']].filter(Boolean)
+    const bits = [plus.length && [plus, 'de plus'], named.length && [named, `renommée${s(named)}`], less.length && [less, 'en moins'], moved.length && [moved, `déplacée${s(moved)}`]].filter(Boolean)
       .map(([l, what], i) => `${l.length} ${i ? '' : `partie${s(l)} `}${what}`);
     say(`Votre plan suit votre document : ${bits.join(', ')}.${same}`, more);
   } else if (named.length) {

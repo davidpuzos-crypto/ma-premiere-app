@@ -3,7 +3,7 @@
    Lancé avec les autres :  node tests/core.test.mjs      Seul :  node tests/parties.test.mjs
 ============================================================ */
 import assert from 'node:assert/strict';
-import { pairUp, carry, leadOf, rebuild, recall, tellApart } from '../parties.js';
+import { pairUp, carry, leadOf, rebuild, recall, rehome, tellApart } from '../parties.js';
 import * as Plan from '../plan.js';
 import { normalizeTitle } from '../core.js';
 
@@ -45,11 +45,17 @@ const written = chapters => chapters.reduce((s, c) => s + (c.subsections.length 
 /** Lit le document d'aujourd'hui dans le plan. */
 const read = (plan, rows, opts = {}) => {
   pairUp(plan, rows, { file: F, ...opts });
+  rehome(plan, rows, opts.past || null, opts.still);
   opening(plan, rows);
   const out = carry(plan, rows, { file: F, newId, ...opts });
   return { plan, rows, out, how: rows.flatMap(r => [r, ...r.children]).map(x => x.how).join(' ') };
 };
 const names = l => l.map(x => x.title || `${x.from} > ${x.to}`);
+/** Ce qu'une lecture retient de chaque partie du document, comme le fait l'application (docxText) : son titre, son chapitre (at), et celui du plan où il allait (home). */
+const asRead = rows => {
+  const list = rows.flatMap(r => [{ n: r, r: null }, ...r.children.map(c => ({ n: c, r }))]);
+  return list.map(({ n, r }, i) => ({ i, n, title: n.title, up: r ? r.title : '', at: r ? list.findIndex(x => x.n === r) : -1, home: (r && r.include && r.at) || '' }));
+};
 
 // ── Rien n'a changé ────────────────────────────────────────────────────────
 {
@@ -221,6 +227,48 @@ const textOf = table => (p, x) => { const t = table[`${p.id}>${x.title}`]; const
   assert.equal(show(read(mine(), docOf('Résultats=7')).plan), 'Résultats [Avant 5, Après 2]');
   assert.equal(show(read(mine(), docOf('Résultats=4')).plan), 'Résultats [Avant 4, Après 0]');
   assert.equal(show(read(planOf(['Résultats', '~Avant=0/6', '~Après=0/6']), docOf('Résultats=4')).plan), 'Résultats [Avant 2, Après 2]');
+}
+// ── Le document change une section de chapitre : le plan aussi, s'il la rangeait comme lui ──
+{
+  /** Deux lectures de suite, la seconde après ce que la personne a fait au plan entre-temps ; rend le plan, et ce qui a changé. */
+  const twice = (plan, before, after, between = () => {}, still = undefined) => {
+    read(plan, before);
+    const now = after.flatMap(r => [{ n: r, title: r.title, up: '' }, ...r.children.map(c => ({ n: c, title: c.title, up: r.title }))]);
+    const past = new Map([...recall(asRead(before), now)].map(([x, was]) => [x.n, was]));
+    between(plan);
+    const { out } = read(plan, after, { past, still });
+    return { plan, out, says: out.moved.map(x => `${x.title} > ${plan.find(c => c.id === x.to).title}`) };
+  };
+  const goals = plan => plan.map(c => (c.subsections.length ? c.subsections.map(s => s.targetPages).join('+') : c.targetPages)).join(' ');
+  const plan = () => planOf('Introduction=3', ['Revue', 'Auteurs=4/9', 'Politiques=3/7'], ['Résultats', 'Chiffres=5/8', 'Paroles=2/6'], 'Conclusion=1');
+  const doc = () => docOf('Introduction=3', ['Revue', 'Auteurs=4', 'Politiques=3'], ['Résultats', 'Chiffres=5', 'Paroles=2'], 'Conclusion=1');
+  // Une section passe dans un autre chapitre : à sa place dans le document, avec ses pages prévues
+  const over = () => docOf('Introduction=3', ['Revue', 'Auteurs=4'], ['Résultats', 'Chiffres=5', 'Politiques=3', 'Paroles=2'], 'Conclusion=1');
+  let r = twice(plan(), doc(), over());
+  assert.deepEqual([show(r.plan), goals(r.plan), r.says, r.out.added, r.out.gone], ['Introduction 3 | Revue [Auteurs 4] | Résultats [Chiffres 5, Politiques 3, Paroles 2] | Conclusion 1', '10 9 8+7+6 10', ['Politiques > Résultats'], [], []]);
+  // Rangée autrement par la personne, elle reste où elle l'a mise ; un chapitre à ne pas toucher aussi
+  r = twice(plan(), doc(), over(), p => { assert.ok(Plan.placeSub(p, 's2', 'c4', 0, newId).ok); });
+  assert.deepEqual([show(r.plan), r.says], ['Introduction 3 | Revue [Auteurs 4] | Résultats [Chiffres 5, Paroles 2] | Conclusion [Politiques 3, Conclusion, début 1]', []]);
+  r = twice(plan(), doc(), over(), undefined, id => id === 'c3');
+  assert.deepEqual([show(r.plan), r.says], ['Introduction 3 | Revue [Auteurs 4, Politiques 3] | Résultats [Chiffres 5, Paroles 2] | Conclusion 1', []]);
+  // Un chapitre coupé en deux, en trois : les neufs entrent au plan, dans l'ordre, avec leurs sections ; leur texte d'ouverture va à la première
+  const whole = () => planOf('Introduction=3', ['Terrain et méthode', 'Quartier=3/5', 'Personnes=2/5', 'Entretiens=4/9', 'Limites=1/2'], 'Conclusion=1');
+  const one = () => docOf('Introduction=3', ['Terrain et méthode', 'Quartier=3', 'Personnes=2', 'Entretiens=4', 'Limites=1'], 'Conclusion=1');
+  r = twice(whole(), one(), docOf('Introduction=3', ['Terrain et méthode', 'Quartier=3', 'Personnes=2'], ['Méthode=2', 'Entretiens=4', 'Limites=1'], 'Conclusion=1'));
+  assert.deepEqual([show(r.plan), goals(r.plan), r.says, r.out.added.map(x => [x.title, !!x.split])], ['Introduction 3 | Terrain et méthode [Quartier 3, Personnes 2] | Méthode [Entretiens 6, Limites 1] | Conclusion 1', '10 5+5 9+2 10', ['Entretiens > Méthode', 'Limites > Méthode'], [['Méthode', true]]]);
+  r = twice(whole(), one(), docOf('Introduction=3', ['Terrain et méthode', 'Quartier=3', 'Personnes=2'], ['Méthode', 'Entretiens=4', 'Grille=1'], ['Bilan', 'Limites=1'], 'Conclusion=1'));
+  assert.equal(show(r.plan), 'Introduction 3 | Terrain et méthode [Quartier 3, Personnes 2] | Méthode [Entretiens 4, Grille 1] | Bilan [Limites 1] | Conclusion 1');
+  // Deux chapitres échangent leur seule section ; un chapitre perd la sienne, et n'a plus que son texte d'ouverture
+  r = twice(planOf(['Un', 'Alpha=4/9'], ['Deux', 'Bêta=3/7']), docOf(['Un', 'Alpha=4'], ['Deux', 'Bêta=3']), docOf(['Un', 'Bêta=3'], ['Deux', 'Alpha=4']));
+  assert.deepEqual([show(r.plan), goals(r.plan)], ['Un [Bêta 3] | Deux [Alpha 4]', '7 9']);
+  r = twice(planOf(['Un', 'Alpha=6/9'], ['Deux', 'Bêta=3/7']), docOf(['Un=2', 'Alpha=4'], ['Deux', 'Bêta=3']), docOf('Un=2', ['Deux', 'Bêta=3', 'Alpha=4']));
+  assert.deepEqual([show(r.plan), goals(r.plan), written(r.plan)], ['Un 2 | Deux [Bêta 3, Alpha 4]', '0 7+9', 9]);
+  // Elle y revient (un titre effacé, puis remis) : le plan est comme avant
+  r = twice(r.plan, docOf('Un=2', ['Deux', 'Bêta=3', 'Alpha=4']), docOf(['Un=2', 'Alpha=4'], ['Deux', 'Bêta=3']));
+  assert.deepEqual([show(r.plan), goals(r.plan), r.out.added, r.out.gone], ['Un [Alpha 6] | Deux [Bêta 3]', '9 7', [], []]);
+  // Le plan ne découpe pas ce chapitre : ses pages sont les siennes, et la section garde sa place
+  r = twice(planOf(['Revue', 'Auteurs=4', 'Politiques=3'], 'Résultats=5'), docOf(['Revue', 'Auteurs=4', 'Politiques=3'], 'Résultats=5'), docOf(['Revue', 'Auteurs=4'], ['Résultats=5', 'Politiques=3']));
+  assert.deepEqual([show(r.plan), r.says], ['Revue [Auteurs 4, Politiques 3] | Résultats 5', []]);
 }
 // ── Le texte placé avant la première section d'un chapitre ─────────────────
 {
@@ -457,6 +505,7 @@ console.log('parties.js : chaque partie du document retrouve la sienne OK');
   const title = () => `${WORDS[rnd(WORDS.length)]} ${WORDS[rnd(WORDS.length)].toLowerCase()} ${rnd(90)}`;
   // Les pages du document : chaque partie suivie, avec le texte que les chapitres ont avant leur première section
   const sumOf = rows => rows.filter(r => r.include).flatMap(r => [r, ...r.children.filter(c => c.include)]).reduce((s, x) => s + Math.round(x.pages), 0);
+  let travels = 0;
   for (let run = 0; run < 1500; run++) {
     const rows = Array.from({ length: 1 + rnd(6) }, () => ({ ...node(`${title()}=${rnd(12)}`), children: Array.from({ length: rnd(3) ? 0 : 1 + rnd(4) }, () => node(`${title()}=${rnd(8)}`)) }));
     const plan = [];
@@ -479,19 +528,28 @@ console.log('parties.js : chaque partie du document retrouve la sienne OK');
         else Plan.toChapter(plan, x.id);
         assert.ok(Math.abs(written(plan) - had) < 0.01, `${act} : ${had} pages avant, ${written(plan)} après`);
       }
-      // Le document change
+      // Le document change ; une section y change de chapitre, un chapitre s'y coupe en deux
+      const past = new Map(asRead(rows).map(o => [o.n, { o }]));
+      const full = rows.filter(r => r.children.length);
+      if (!rnd(3) && full.length) { const r = full[rnd(full.length)], [c] = r.children.splice(rnd(r.children.length), 1), to = rows[rnd(rows.length)].children; to.splice(rnd(to.length + 1), 0, c); }
+      if (!rnd(4) && full.length) { const r = full[rnd(full.length)]; rows.splice(rows.indexOf(r) + 1, 0, { ...node(`${title()}=${rnd(6)}`), children: r.children.splice(rnd(r.children.length + 1)) }); }
       for (const r of rows) for (const x of [r, ...r.children]) { x.map = ''; if (!rnd(6)) x.title = title(); if (!rnd(3)) { x.pages = rnd(14); x.pg = x.pages; } x.include = rnd(12) > 0; }
       if (!rnd(3)) rows.splice(rnd(rows.length + 1), 0, { ...node(`${title()}=${rnd(12)}`), children: [] });
       if (!rnd(5) && rows.length > 1) rows.splice(rnd(rows.length), 1);
       if (!rnd(4)) { const r = rows[rnd(rows.length)]; r.children.splice(rnd(r.children.length + 1), 0, node(`${title()}=${rnd(6)}`)); }
       if (!rnd(6)) { const r = rows[rnd(rows.length)]; if (r.children.length) r.children.splice(rnd(r.children.length), 1); }
-      const before = JSON.stringify(plan);
-      const { out } = read(plan, rows);
+      const before = JSON.stringify(plan), aims = new Map(plan.flatMap(c => c.subsections.map(s => [s.id, s.targetPages])));
+      const { out } = read(plan, rows, { past });
       const where = `tirage ${run}, étape ${step}\n${before}\n${JSON.stringify(rows.map(r => [r.title, r.include, r.pg, r.children.map(c => [c.title, c.include, c.pg])]))}\n${show(plan)}`;
       assert.equal(written(plan), sumOf(rows), where);
       const ids = plan.flatMap(c => [c.id, ...c.subsections.map(s => s.id)]);
       assert.equal(new Set(ids).size, ids.length, `deux fois la même partie, ${where}`);
       assert.ok(plan.every(c => c.title && [c, ...c.subsections].every(p => p.writtenPages >= 0 && p.targetPages >= 0)), where);
+      for (const x of out.moved) {
+        const { ch, ss } = Plan.find(plan, x.id);
+        assert.deepEqual([ch.id, ss.targetPages, ch.writtenPages], [x.to, aims.get(x.id), 0], `passée d'un chapitre à l'autre avec ses pages prévues, ${where}`);
+        travels++;
+      }
       // Relire le même document ne change rien
       const still = JSON.stringify(plan);
       const again = read(plan, rows.map(r => ({ ...r, map: '', children: r.children.map(c => ({ ...c, map: '' })) }))).out;
@@ -499,6 +557,7 @@ console.log('parties.js : chaque partie du document retrouve la sienne OK');
       assert.ok(out.renamed.length + out.added.length >= 0);
     }
   }
+  assert.ok(travels > 300, `${travels} sections ont changé de chapitre`);
 }
 // ── Presque tous les titres changés d'un coup, et rien pour comparer les textes (un autre appareil, une autre personne du groupe) ──
 {
