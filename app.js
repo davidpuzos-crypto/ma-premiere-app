@@ -4618,10 +4618,10 @@ function pagesDone(leafId) {
   }
 }
 
-/** Une question, ses réponses en boutons : [{ label, sub, fn }]. fn renvoie ce qu'il faut dire ensuite. Fermée sans répondre, rien ne change. */
+/** Une question, ses réponses en boutons : [{ label, sub, fn }]. fn renvoie ce qu'il faut dire ensuite. Fermée sans répondre, rien ne change ; shut, s'il y a de quoi le dire. */
 let _answers = [];
-function askPages(title, answers) {
-  _answers = answers;
+function askPages(title, answers, shut = null) {
+  _answers = Object.assign(answers, { shut });
   setText('whenTitle', typo(title));
   setHTML('whenActs', answers.map((a, i) => `<button type="button" class="btn btn-neutral btn-block" onclick="pagesAnswer(${i})"><span>${esc(typo(a.label))}${a.sub ? `<small>${esc(typo(a.sub))}</small>` : ''}</span></button>`).join(''));
   openModal('whenModal');
@@ -4666,7 +4666,7 @@ function askMany(leaf, was, n) {
   askPages(set ? `${fmt1(n)}\u00A0pages, ou ${fmt1(n)}\u00A0mots ?` : `Quand avez-vous écrit ces ${fmt1(net)}\u00A0pages ?`, [
     ...(set ? [{ label: `${fmt1(n)} pages`, fn: () => add(net, false) }] : [{ label: 'Aujourd\'hui', fn: () => add(net, true) }, { label: 'Avant', fn: () => add(net, false) }]),
     { label: `Ce sont ${fmt1(n)} mots${more ? ' de plus' : ''}`, sub: asWords(n), fn: () => add(more ? words : tenth(words - was), !set) },
-  ]);
+  ], () => toast('Rien n\'a été compté.', '', { key: 'quick', action: { label: `Compter ${fmt1(net)} pages`, fn: add(net, !set) } }));
 }
 
 function askMore(leafId, n) {
@@ -5459,7 +5459,7 @@ const agenda = createAgenda({
   deposits: givesDoc,
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
 });
-document.getElementById('whenModal').addEventListener('modal-close', () => { _answers = []; });     // fermée sans répondre : rien ne change
+document.getElementById('whenModal').addEventListener('modal-close', () => { const { shut } = _answers; _answers = []; if (shut) shut(); });     // fermée sans répondre : rien ne change
 agenda.bindExport(document.getElementById('calendarModal'));
 
 /* ============================================================

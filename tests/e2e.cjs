@@ -16725,6 +16725,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.deepEqual(await asked(), ['Quand avez-vous écrit ces 400 pages ?', ['Aujourd\'hui', 'Avant', 'Ce sont 400 motsenviron 0,9 page']]);
     await page.keyboard.press('Escape');
     assert.deepEqual([await facts(), await page.inputValue('#win-c3')], [[[7.4, 12, 0], 1.4, 2], '0']);
+    // Fermée sans répondre : on dit que rien n'est compté, et de quoi le compter quand même
+    await toastSeen(page, /^Rien n'a été compté\./);
+    await page.tap('.toast .toast-act >> text=Compter 400 pages');
+    assert.deepEqual(await facts(), [[7.4, 12, 400], 401.4, 2]);
+    await page.tap('.toast .toast-act >> text=Annuler');
+    assert.deepEqual(await facts(), [[7.4, 12, 0], 1.4, 2]);
     await type('c3', '400');
     await asked();
     await answer(2);
