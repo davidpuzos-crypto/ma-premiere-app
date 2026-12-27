@@ -1633,6 +1633,8 @@ function applyRemote(data) {
     return;
   }
   adoptOpen();
+  // Ce que l'autre appareil vient de porter au journal n'attend plus ici : affiché avec ce qui attend, il compterait deux fois
+  for (const [k, w] of _live) { const f = state.docFiles[k]; if (f && f.pv === 2) accountSynced(w, f.sig, Date.now()); }
   dropStaleUndo();                      // un « Annuler » encore affiché effacerait ce que l'autre appareil vient d'enregistrer
   render();
   planEdit.reload(!!state.group);

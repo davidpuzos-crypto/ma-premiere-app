@@ -1785,6 +1785,17 @@ async function begin(page, type, way) {
     remote.busy = false;
     await jump(81000);
     await until(async () => /à jour à/.test(await page.textContent('#tdCap')), 'lecture rétablie');
+
+    // 120 mots de plus, qu'un autre appareil porte au journal le premier : quand le compte arrive, ils ne s'affichent pas deux fois
+    const { shortHash } = await import(path.join(DIR, '..', 'links.js'));
+    const more = remote.text.split('\n');
+    more.splice(more.findIndex(l => /^Conclusion/.test(l.trim())) + 1, 0, `${Array.from({ length: 120 }, (_, i) => `encore${i}`).join(' ')}.`);
+    remote.text = more.join('\n');
+    await jump(61000);
+    await until(async () => (await ring()) === '1,4 page sur 1', 'mots en attente');
+    await page.evaluate(([p, k, day, sig]) => window.__fbStore.remoteSet(p, { activity: { [day]: 1.43 }, docFiles: { [k]: { sig } }, updatedAt: new Date(Date.now() + 1000).toISOString(), clientId: 'autre-appareil' }),
+      [`users/${uid}/thesis/main`, KEY, NEXT, `${remote.text.length.toString(36)}.${shortHash(remote.text)}`]);
+    assert.equal(await ring(), '1,4 page sur 1', 'comptés une fois');
     assert.deepEqual(page._errors.filter(e => !/Google Docs|Failed to load resource|net::ERR/.test(e)), []);
     await ctx.close();
   });
