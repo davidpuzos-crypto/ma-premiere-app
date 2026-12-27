@@ -500,6 +500,29 @@ console.log('parties.js : chaque partie du document retrouve la sienne OK');
     }
   }
 }
+// ── Le texte placé juste sous le titre d'une grande partie : au plan, ce n'est que son introduction ────────────────────────────────
+{
+  const doc = title => { const d = docOf('Introduction=3', `${title}=1`, 'Chapitre 3 : Les câbles=5'); d[1].label = `${title}, introduction`; return d; };
+  const now = 'Introduction 3 | PARTIE II. Le tablier, introduction 1 | Chapitre 3 : Les câbles 5';
+  const r = read([], doc('PARTIE II. Le tablier'));
+  assert.equal(show(r.plan), now);
+  assert.equal(r.plan[1].docKey, normalizeTitle('PARTIE II. Le tablier'), 'reliée sous le titre que le document lui donne');
+  assert.equal(show(rebuild([], doc('PARTIE II. Le tablier'), { file: F, newId }).chapters), now, 'pareil quand le plan se fait d\'après le document');
+  // La lecture suivante la reconnaît, et suit un titre qui change ; que cet appareil se souvienne ou non de celui d'avant
+  const again = read(r.plan, doc('PARTIE II. Le tablier')).out;
+  assert.deepEqual([show(r.plan), again.renamed, again.added, again.gone], [now, [], [], []]);
+  for (const seen of [null, new Map([[r.plan[1].id, 'PARTIE II. Le tablier']])]) {
+    const next = read(structuredClone(r.plan), doc('PARTIE II. Le pont'), { seen });
+    assert.equal(show(next.plan), 'Introduction 3 | PARTIE II. Le pont, introduction 1 | Chapitre 3 : Les câbles 5');
+    assert.deepEqual(names(next.out.renamed), ['PARTIE II. Le tablier, introduction > PARTIE II. Le pont, introduction']);
+  }
+  // Un plan d'avant garde le nom qu'il lui avait donné ; un nom choisi par la personne aussi, même si le document change le sien
+  const old = read(planOf('Introduction=3', 'PARTIE II. Le tablier=1', 'Chapitre 3 : Les câbles=5'), doc('PARTIE II. Le tablier'));
+  assert.equal(show(old.plan), 'Introduction 3 | PARTIE II. Le tablier 1 | Chapitre 3 : Les câbles 5');
+  const mine = structuredClone(r.plan);
+  mine[1].title = 'Ouverture';
+  assert.equal(read(mine, doc('PARTIE II. Le pont')).plan[1].title, 'Ouverture');
+}
 // ── Presque tous les titres changés d'un coup, et rien pour comparer les textes (un autre appareil, une autre personne du groupe) ──
 {
   const plan = () => planOf('Introduction=2', 'Contexte=3', 'Enquête=4', 'Propositions=1', 'Conclusion=1');

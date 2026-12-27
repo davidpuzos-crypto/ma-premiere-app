@@ -647,6 +647,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 
 .ch-drag-handle, .ss-drag-handle { flex: none; width: 18px; height: 30px; margin-left: -4px; display: grid; place-items: center; color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
 .ch-drag-handle .ic, .ss-drag-handle .ic { width: 15px; height: 15px; }
+/* Au doigt, pas de poignée ici : le pouce qui fait défiler la page déplaçait une partie. L'ordre se change dans « Modifier » */
+@media (hover: none), (pointer: coarse) { .ch-drag-handle, .ss-drag-handle { display: none; } }
 @media (hover: hover) {
   .ch-drag-handle, .ss-drag-handle { position: absolute; left: -19px; margin: 0; opacity: 0; transition: opacity .12s; }
   .chapter-header:hover .ch-drag-handle, .subsection:hover .ss-drag-handle { opacity: 1; }
@@ -781,6 +783,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* Pendant qu'on glisse, rien ne bouge sous le doigt : seul ce qu'on déplace se replie */
 .pe-drag .pe-subs, .pe-drag .pe-panel { display: none; }
 .pe-ghost { opacity: .35; }
+.pe-held #peFoot { pointer-events: none; }                                  /* une ligne est sous le doigt : elle passe derrière les boutons du bas */
 .pe-drag { background: var(--card); box-shadow: var(--shadow); }
 
 /* ---------- Écrits de groupe : créer, se répartir, inviter, rejoindre (equipe.js) ---------- */
@@ -2421,8 +2424,6 @@ html.wr-full #newsBox, body:has(.modal-overlay:not(.hidden)) #newsBox { display:
   .word-tools .linklike { align-self: flex-end; }
   .toc-head .btn { min-height: 44px; padding-inline: 12px; }
   @media (max-width: 389px) { .toc-head .btn .ic { display: none; } }
-  /* La poignée se prend sur toute la hauteur de la ligne, sans mordre sur le titre : à côté, on ouvrirait le clavier */
-  @media (hover: none) { .ch-drag-handle, .ss-drag-handle { position: relative; z-index: 1; align-self: stretch; width: 38px; height: auto; margin: -6px -5px -6px -19px; } }
   .dx-row { grid-template-columns: 24px minmax(0, 1fr); }
   .dx-map { grid-column: 2; }
   .dx-list { max-height: none; }        /* la feuille défile en entier : pas de petite liste à faire défiler dedans */

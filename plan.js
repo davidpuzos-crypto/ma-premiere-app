@@ -378,6 +378,60 @@ export function graft(chapters, more) {
   return fresh.length ? { ...done(moves, pass), fresh } : { ...NO, fresh };
 }
 
+/**
+ * Un plan collé dans un écrit que l'on fait seul : graft, et deux choses de plus.
+ *   Tant que rien n'est écrit, le total choisi ne bouge pas : les parties se le partagent, sauf celles dont le collage donne les pages (typed : true).
+ *   Quand tous les titres d'ici s'y retrouvent, c'est son plan, collé de nouveau : il prend la place de l'autre, avec son ordre et les pages
+ *   qu'il donne. Ce qui était déjà là garde son identifiant, ses pages et son texte. Avant d'avoir rien écrit, un titre peut aussi avoir
+ *   changé d'étage, ou en contenir plusieurs, qu'un premier collage avait mis bout à bout.
+ *   ctx  { team(), keeps(id) } : dans un groupe, il s'ajoute et c'est tout ; keeps : cette partie a un texte dans l'éditeur
+ * Rend aussi whole : il a pris la place de l'autre.
+ */
+export function paste(chapters, more, ctx) {
+  const typed = more.flatMap(ch => [ch, ...ch.subsections].filter(x => x.typed).map(x => ({ x, ch, n: x === ch ? targetOf(ch) : x.targetPages })));
+  for (const l of typed) delete l.x.typed;
+  if (ctx.team()) return graft(chapters, more);
+  const at = (list, x) => list.findIndex(y => normalizeTitle(y.title) === normalizeTitle(x.title));
+  const state = () => JSON.stringify(rows(chapters));
+  const [was, before] = [totalOf(chapters), state()];
+  const bare = leavesIn(chapters).every(({ x, ch }) => !(x.writtenPages > 0 || x.docKey || ch.docKey || ctx.keeps(x.id)));
+  const text = ` ${normalizeFull(rows(more).map(r => r.title).join(' '))} `;
+  const there = (list, x) => (bare ? text.includes(` ${normalizeTitle(x.title)} `) : at(list, x) >= 0);
+  const kids = ch => (more[at(more, ch)] || ch).subsections;                                       // ce que le collage met dans ce chapitre
+  const whole = chapters.length > 0 && chapters.every(ch => there(more, ch) && ch.subsections.every(s => there(kids(ch), s)));
+  const { moves, pass, fresh } = graft(chapters, more);
+  if (whole) {
+    if (bare) {                                                        // ce qui n'est plus à cette place s'en va : il n'y avait que son titre
+      chapters.splice(0, chapters.length, ...chapters.filter(ch => at(more, ch) >= 0));
+      for (const ch of chapters) {
+        const n = targetOf(ch);
+        ch.subsections = ch.subsections.filter(s => at(kids(ch), s) >= 0);
+        if (!ch.subsections.length) ch.targetPages = n;
+        for (const x of [ch, ...ch.subsections]) x.title = (x === ch ? more[at(more, ch)] : kids(ch)[at(kids(ch), x)]).title;
+      }
+    }
+    chapters.sort((a, b) => at(more, a) - at(more, b));
+    for (const ch of chapters) {
+      ch.subsections.slice().sort((a, b) => at(kids(ch), a) - at(kids(ch), b))
+        .forEach((s, j) => { if (ch.subsections[j] !== s) moves.push(...placeSub(chapters, s.id, ch.id, j).moves); });
+    }
+  }
+  const held = [];
+  for (const { x, ch, n } of typed) {
+    const to = chapters[at(chapters, ch)];
+    const mine = to && x !== ch ? to.subsections[at(to.subsections, x)] : to;
+    const isNew = !!mine && fresh.includes(mine.id);
+    if (!isNew && !(mine && whole)) continue;
+    if (!isNew) setTarget(chapters, mine.id, n);
+    held.push(mine.id, ...(mine.subsections || []).map(s => s.id));
+  }
+  if (bare && was > 0) {
+    const [given, rest] = [true, false].map(v => leavesIn(chapters).filter(l => held.includes(l.x.id) === v));
+    if (rest.length) fitTotal(chapters, Math.max(was, given.reduce((n, l) => n + l.x.targetPages, rest.length)), held);
+  }
+  return state() === before ? { ...NO, fresh: [], whole: false } : { ...done(moves, pass), fresh, whole };
+}
+
 /* ------------------------------------------------------------
    LES PASSAGES EN ATTENTE — le plan a changé, les textes de l'éditeur pas encore
 ------------------------------------------------------------ */

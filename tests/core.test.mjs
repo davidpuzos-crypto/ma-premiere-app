@@ -279,6 +279,28 @@ assert.equal(fcOver.status, 'overdue');
   assert.equal(C.forecast(st(4, 10, { startDate: '2026-03-01' }), { total: 150, written: 60 }, today).pace.basis, 'average');
   assert.equal(C.forecast(st(4, 10, { startDate: '2026-11-15' }), { total: 150, written: 60 }, today).pace.basis, 'early', 'commencé il y a dix jours : trop court pour une moyenne');
 }
+// Un rythme encore jeune : le nombre se lit, la date attend de tenir. Une thèse reprise après des coupes annonçait août 2034, puis décembre 2029 deux jours plus tard
+{
+  const st = { trackedSince: '2026-12-21', writingDays: [1, 2, 3, 4, 5], pauses: [{ from: '2027-01-02', to: '2027-01-11' }], activity: { '2026-12-22': 4, '2026-12-23': 3, '2026-12-28': 3, '2026-12-30': -10, '2027-01-19': 1, '2027-01-20': 1.5, '2027-01-22': 4 } };
+  const at = (day, total, more = {}, written = 118) => C.forecast({ ...st, activity: Object.fromEntries(Object.entries(st.activity).filter(([k]) => k <= day)), ...more }, { total, written }, day);
+  for (const day of ['2027-01-20', '2027-01-22', '2027-01-25']) {
+    const f = at(day, 380);
+    assert.ok(f.velocity > 0 && f.roughEnd > '2029', `${day} : ${f.roughEnd}`);
+    assert.deepEqual([f.projectedEnd, f.gainToday, f.gainPerPage], [null, 0, null], day);
+    // Avec une date de rendu, le rythme et ce qu'il en faut se comparent encore ; l'avance ou le retard, qui se liraient sur cette date, non
+    const d = at(day, 380, { deadline: '2028-02-28', dueFrom: '2026-12-21' });
+    assert.deepEqual([d.status, d.projectedEnd, d.margin, d.slack, d.need > 4], ['behind', null, null, null, true], day);
+  }
+  // Cinq pages et une fin à moins d'un an : elle tient. Deux pages et demie, non
+  assert.deepEqual([at('2027-01-22', 160).projectedEnd, at('2027-01-20', 125).projectedEnd], [at('2027-01-22', 160).roughEnd, null]);
+  assert.ok(C.diffDays('2027-01-22', at('2027-01-22', 160).projectedEnd) < 365);
+  // Quatre semaines et douze pages, ou douze semaines à petites touches : aussi loin qu'elle soit
+  const even = (weeks, pages, today = '2027-01-25') => C.forecast({ trackedSince: C.addDays(today, -7 * weeks), writingDays: [1, 2, 3, 4, 5], activity: Object.fromEntries(Array.from({ length: weeks }, (_, i) => [C.addDays(today, -7 * i - 3), pages])) }, { total: 400, written: 50 }, today);
+  assert.deepEqual([even(4, 3), even(12, 0.8), even(3, 3), even(8, 1)].map(f => [!!f.roughEnd, !!f.projectedEnd]), [[true, true], [true, true], [true, false], [true, false]]);
+  // Une moyenne depuis la date de début : douze semaines de rédaction la font tenir, trois semaines et quatre pages non
+  const since = (startDate, written) => C.forecast({ trackedSince: '2027-01-25', startDate, activity: {}, writingDays: [1, 2, 3, 4, 5] }, { total: 380, written }, '2027-01-25');
+  assert.deepEqual([since('2026-03-01', 60), since('2027-01-04', 4)].map(f => [f.pace.basis, !!f.roughEnd, !!f.projectedEnd]), [['average', true, true], ['average', true, false]]);
+}
 // Le temps gardé pour relire suit le temps qui reste, sans dépasser l'usage du type d'écrit
 {
   const today = '2026-11-25';
@@ -477,6 +499,24 @@ assert.deepEqual(C.parsePlanText('1.\tIntroduction\t3\n2.\tCadre\t9\n2.1\tNotion
   [['1. Introduction', 0, []], ['2. Cadre', 0, [['2.1 Notions', 0]]], ['3. Méthode', 0, []]]);
 assert.deepEqual(C.parsePlanText('Introduction\t10\nCadre\t40\nMéthode\t25').map(c => [c.title, c.target]), [['Introduction', 10], ['Cadre', 40], ['Méthode', 25]]);
 assert.deepEqual(C.parsePlanText('   \n'), []);
+// Un plan numéroté, tout au même bord : ce qui repart de 1 (ou de A) sous des titres qui se suivent, ce sont leurs sous-parties
+{
+  const read = t => C.parsePlanText(t).map(c => c.title + (c.subs.length ? ` [${c.subs.map(s => s.title).join(', ')}]` : '')).join(' | ');
+  const stage = 'Intro\nI Présentation de l\'entreprise\n1 historique\n2 services\nII Mes missions\n1 accueil\n2 stocks\n3 site web\nIII Analyse\nConclusion\nAnnexes';
+  assert.equal(read(stage), 'Intro | I Présentation de l\'entreprise [1 historique, 2 services] | II Mes missions [1 accueil, 2 stocks, 3 site web] | III Analyse | Conclusion | Annexes');
+  for (const sign of ['.', ')', ' -', '/', '°']) assert.deepEqual(C.parsePlanText(stage.replace(/^([IVX]+|\d)(?= )/gm, `$1${sign}`)).map(c => c.subs.length), [0, 2, 3, 0, 0, 0], `« I${sign} »`);
+  assert.equal(read('A. Cadre\n1. Lois\n2. Usages\nB. Terrain (30 p.)\n1. Lieux'), 'A. Cadre [1. Lois, 2. Usages] | B. Terrain [1. Lieux]');
+  assert.equal(read('Introduction\n1. Contexte\nI. Droit\n1. Lois\nII. Pratique'), 'Introduction [1. Contexte] | I. Droit [1. Lois] | II. Pratique');
+  // Trois étages : le troisième est trop fin pour le suivi, comme 1.2.1
+  assert.equal(read('I. Droit\nA. Lois\n1. Code\n2. Décret\nB. Usages\nII. Pratique\nA. Lieux\nB. Temps\nC. Gestes\nConclusion'), 'I. Droit [A. Lois, B. Usages] | II. Pratique [A. Lieux, B. Temps, C. Gestes] | Conclusion');
+  // Rien de cela : tout reste au même étage
+  for (const flat of ['1 Intro\n2 Méthode\n3 Résultats', 'La guerre de 14 18\nLes 3 mousquetaires', 'I. Droit\n1. Lois\n2. Usages\nII. Pratique\n3. Lieux', 'I. Droit\nII. Pratique\nA. Questionnaire\nB. Grille',
+    '1. Droit\n2. Pratique\nA. Questionnaire\nB. Grille', 'I. Droit\n1. Lois\n2. Usages', 'A la campagne\n1 an plus tard\nL\'hiver', '1. Avant\nI. Droit\n1. Lois\nII. Pratique']) {
+    assert.equal(read(flat), flat.replace(/\n/g, ' | '));
+  }
+  // Un retrait dit déjà les étages : il fait foi
+  assert.equal(read('I. Droit\n  A. Lois\n  B. Usages\nII. Pratique\n  1. Lieux'), 'I. Droit [A. Lois, B. Usages] | II. Pratique [1. Lieux]');
+}
 console.log('core.js : plan saisi OK');
 
 /* ============================================================
@@ -531,6 +571,7 @@ const sumWords = o => o.front + o.chapters.reduce((s, c) => s + c.words, 0);
   assert.deepEqual(titles(o), ['Introduction générale', 'Chapitre 1 : Le sol', 'Chapitre 2 : Les piles', 'PARTIE II. Le tablier', 'Chapitre 3 : Les câbles', 'Conclusion générale', 'Bibliographie']);
   assert.equal(o.chapters[1].ownWords, 160, 'courte ouverture de partie comptée avec son premier chapitre');
   assert.equal(o.chapters[3].words, 450, 'longue ouverture de partie : une ligne à elle');
+  assert.deepEqual(o.chapters.map(c => c.label).filter(Boolean), ['PARTIE II. Le tablier, introduction'], 'elle ne porte pas au plan le nom de la partie entière');
   assert.equal(o.chapters[3].children.length, 0);
   assert.deepEqual(o.chapters[1].children.map(c => c.title), ['Géologie', 'Sondages']);
   assert.equal(sumWords(o), s.reduce((a, x) => a + x.words, 0));
@@ -748,7 +789,8 @@ console.log('visuals.js : dessins OK');
   const moods = c => H.prognosisMoods({ ...base, ...c }).join('+');
   assert.equal(moods({ status: 'done' }), 'done');
   assert.equal(moods({ status: 'behind', margin: -40, paused: true }), 'paused', 'en pause, on ne parle pas de retard');
-  assert.equal(moods({ status: 'nopace', hasEnd: false }), 'none');
+  assert.equal(moods({ status: 'nopace', hasEnd: false, velocity: 0 }), 'none');
+  assert.equal(moods({ status: 'behind', hasEnd: false }) + moods({ status: 'none', hasEnd: false }), '', 'un rythme, mais une date qui ne tient pas encore : « vos premières pages » serait faux');
   assert.equal(moods({ status: 'nopace', hasEnd: false, basis: 'early' }), 'early', 'les premiers jours, le Journal observe');
   assert.equal(moods({ status: 'behind', margin: -9, tight: true }), 'tight', 'à temps, mais juste');
   assert.equal(moods({ status: 'ontrack', margin: 90 }), 'ahead_big');
@@ -2252,6 +2294,16 @@ console.log('live.js : suivi en direct OK');
   }
   assert.deepEqual(Wk.templatesFor('').map(t => t.index), [0, 1, 2]);
 
+  // Une longueur telle qu'on la tape. Un nombre seul est un nombre de pages ; des mots et des signes font les pages de son document
+  const typed = (raw, words) => { const x = Wk.lengthTyped(raw, words); return x && [x.n, x.unit, x.pages]; };
+  for (const [raw, said] of [
+    ['12', [12, '', 12]], ['12,5', [12.5, '', 12.5]], ['12.54', [12.54, '', 12.5]], [',5', [0.5, '', 0.5]], [' 3 ', [3, '', 3]], ['0', [0, '', 0]],
+    ['1,5 p', [1.5, 'pages', 1.5]], ['3p.', [3, 'pages', 3]], ['400 pages', [400, 'pages', 400]], ['1 page et demie', [1.5, 'pages', 1.5]], ['une demi-page', [0.5, '', 0.5]], ['1/2 page', [0.5, '', 0.5]], ['une page et demie', [1.5, '', 1.5]],
+    ['400', [400, '', 400]], ['1\u202F500', [1500, '', 1500]],
+    ['400 mots', [400, 'mots', 0.9]], ['400mots', [400, 'mots', 0.9]], ['environ 1 200 mots', [1200, 'mots', 2.8]], ['2\u00A0000 signes', [2000, 'signes', 0.7]], ['2.000 signes', [2000, 'signes', 0.7]], ['13 500 caractères', [13500, 'signes', 5]], ['15 mots', [15, 'mots', 0.1]],
+  ]) assert.deepEqual(typed(raw), said, raw);
+  for (const raw of ['', '   ', 'beaucoup', '-3', '−3']) assert.equal(typed(raw), null, `« ${raw} » n'est pas une longueur`);
+  assert.deepEqual(typed('400 mots', 250), [400, 'mots', 1.6], 'à 250 mots par page dans son document');
 }
 console.log('work.js : types d\'écrit OK');
 
@@ -4853,6 +4905,57 @@ const planOf = () => [
   P.graft(l, [{ id: 'p6', title: 'Introduction', targetPages: 0, writtenPages: 0, subsections: ['p7', 'p8', 'p9'].map((id, i) => ({ id, title: `Morceau ${i}`, targetPages: 12, writtenPages: 0, autoT: true })) }]);
   assert.deepEqual(P.find(l, 'c1').ch.subsections.map(x => [x.targetPages, x.writtenPages]), [[4, 4], [3, 0], [3, 0]]);
   assert.deepEqual([P.totalOf(l), written(l)], [all, 12.5]);
+
+  // Coller de nouveau son plan : tant que rien n'est écrit, le total choisi ne bouge pas ; et si tous ses titres s'y retrouvent, il prend la place de l'autre
+  {
+    let n = 0;
+    /** « Méthode 20* [Terrain, Entretiens] » : un plan prêt à coller. * : ses pages sont tapées. */
+    const part = (t, each) => { const [, title, p, star] = /^(.*?)(?: (\d+)(\*)?)?$/.exec(t); return { id: `q${++n}`, title, targetPages: Number(p) || each, writtenPages: 0, ...(star ? { typed: true } : {}) }; };
+    const read = (text, each = 10) => text.split(' | ').map(c => { const [, head, subs] = /^(.*?)(?: \[(.*)\])?$/.exec(c); return { ...part(head, each), expanded: true, subsections: subs ? subs.split(', ').map(s => part(s, 5)) : [] }; });
+    const show = list => list.map(c => `${c.title}${c.subsections.length ? ` [${c.subsections.map(s => `${s.title} ${s.targetPages}`).join(', ')}]` : ` ${c.targetPages}`}`).join(' | ');
+    const alone = { team: () => false, keeps: () => false };
+    const put = (list, text, on = alone, each = 10) => { const r = P.paste(list, read(text, each), on); return [show(list), P.totalOf(list), !!r.whole, r.ok]; };
+    // Bilel : son premier collage a mis tout le plan sur une ligne, 25 pages ; le second donne six parties, et toujours 25 pages (143 avant)
+    let b = read("Intro / I Présentation de l'entreprise / II Mes missions / III Analyse / Conclusion / Annexes 25");
+    const six = put(b, "Intro 25 | I Présentation de l'entreprise 25 | II Mes missions 25 | III Analyse 25 | Conclusion 9 | Annexes 9");
+    assert.deepEqual([six[1], six[2], b.map(c => c.title)], [25, true, ['Intro', "I Présentation de l'entreprise", 'II Mes missions', 'III Analyse', 'Conclusion', 'Annexes']]);
+    assert.ok(b.every(c => c.targetPages >= 2), show(b));
+    // Tout était au même étage : les sous-parties descendent d'un étage, sans rester aussi en chapitres
+    b = read('Intro 5 | Cadre 5 | Lois 5 | Usages 5 | Conclusion 5');
+    assert.deepEqual([put(b, 'Intro | Cadre [Lois, Usages] | Conclusion').slice(1), b.map(c => c.title + c.subsections.length)], [[25, true, true], ['Intro0', 'Cadre2', 'Conclusion0']]);
+    // Il en manque un : il s'ajoute, comme avant ; le total reste, partagé entre tous
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual([put(b, 'Cadre | Discussion 30').slice(1), b.map(c => c.title)], [[90, false, true], ['Intro', 'Cadre', 'Discussion', 'Conclusion']]);
+    // Des pages tapées dans le collage sont tenues, les autres cèdent ; s'il les donne toutes, c'est lui qui dit le total
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual(put(b, 'Discussion 40*'), ['Intro 16 | Cadre 17 | Discussion 40 | Conclusion 17', 90, false, true]);
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual(put(b, 'Intro 5* | Conclusion 5* | Cadre 40*'), ['Intro 5 | Conclusion 5 | Cadre 40', 50, true, true]);
+    b = read('Intro 5 | Conclusion 5');
+    assert.deepEqual(put(b, 'Intro | Cadre 20* | Conclusion'), ['Intro 1 | Cadre 20 | Conclusion 1', 22, true, true], 'plus que le total choisi : c\'est écrit');
+    b = read('Intro 5 | Méthode [Terrain 4, Entretiens 8]');
+    assert.deepEqual(put(b, 'Intro | Méthode 24* [Terrain 12, Entretiens 12]'), ['Intro 1 | Méthode [Terrain 8, Entretiens 16]', 25, true, true], 'des pages pour tout le chapitre : ses morceaux gardent leurs proportions');
+    // Des pages écrites : l'ordre collé, les parties de plus, et rien d'autre ne bouge. Le total grandit, comme avant
+    b = read('Intro 10 | Cadre 10 [Lois 4, Usages 6] | Résultats 10 | Conclusion 5');
+    b[1].subsections[0].writtenPages = 3;
+    const ids = b.map(c => c.id).concat(b[1].subsections.map(s => s.id));
+    const r = P.paste(b, read('1. Intro | Résultats | 3. Cadre [Usages, Débats 7, Lois] | Discussion 12 | Conclusion'), alone);
+    assert.deepEqual([show(b), r.whole, r.fresh.length], ['Intro 10 | Résultats 10 | Cadre [Usages 6, Débats 7, Lois 4] | Discussion 12 | Conclusion 5', true, 2]);
+    assert.deepEqual([ids.every(id => P.find(b, id)), b[2].subsections[2].writtenPages], [true, 3], 'chacune garde son identifiant et ses pages');
+    // … un titre mis bout à bout ou à un autre étage n'y suffit plus : on ajoute, rien ne s'en va. Un texte dans l'éditeur, ou un document suivi, compte pareil
+    for (const [set, on] of [[l => { l[2].writtenPages = 1; }, alone], [l => { l[2].docKey = 'lois'; }, alone], [() => {}, { team: () => false, keeps: () => true }]]) {
+      b = read('Intro 5 | Cadre 5 | Lois 5');
+      set(b);
+      assert.deepEqual([put(b, 'Intro | Cadre [Lois]', on)[2], b.map(c => c.title)], [false, ['Intro', 'Cadre', 'Lois']]);
+    }
+    // Dans un groupe, il s'ajoute, et les pages des autres ne bougent pas
+    b = read('Intro 5 | Cadre 5');
+    assert.deepEqual(put(b, 'Cadre | Suite 8* | Intro', { team: () => true, keeps: () => false }), ['Intro 5 | Cadre 5 | Suite 8', 18, false, true]);
+    // Le même, sans rien de changé : il n'y a rien à faire
+    b = read('Intro 5 | Cadre [Lois 4, Usages 6]');
+    assert.deepEqual(put(b, 'Intro | Cadre [Lois, Usages]'), ['Intro 5 | Cadre [Lois 4, Usages 6]', 15, false, false]);
+    assert.ok(!JSON.stringify(b).includes('typed'), 'la marque du collage ne reste pas au plan');
+  }
 
   // La place habituelle d'un chapitre de plus : avant ce qui ferme l'écrit, sauf s'il en fait partie
   const plan = (...t) => t.map((title, i) => ({ id: `k${i}`, title, targetPages: 10, writtenPages: 0, subsections: [] }));

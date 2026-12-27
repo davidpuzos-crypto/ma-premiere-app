@@ -81,7 +81,7 @@ import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestor
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   nthWritingDay, pagesOn, hasNotes, streak,
-  forecast, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, sideSections, afterSources, titleScore, clamp, distribute,
+  forecast, steadyPace, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, sideSections, afterSources, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, sayDate, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
@@ -114,7 +114,7 @@ import {
   milestoneLine, streakLine, ghostLines, prognosisLine, isoWeek, bingoGrid, bingoScore, bingoTitle,
   setWorkType, setMoment, stageOf, stageNow, STAGES,
 } from './humour.js';
-import { WORK_TYPES, workOf, wordsFor, teamWords, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter, UNITS, perPage } from './work.js';
+import { WORK_TYPES, workOf, wordsFor, teamWords, kindLabel, kindChoices, pauseLabel, pauseChoices, PLAN_TEMPLATES, templatesFor, likelyTotal, likelyChapter, UNITS, perPage, lengthTyped } from './work.js';
 import {
   plantSVG, plantImgHTML, plantCaption, spiderSVG, shelfBooksHTML, updateBook, shareShelfHTML,
   weekDaysHTML, paceBarsHTML, initials,
@@ -444,6 +444,7 @@ function normalizeState(d) {
     }
     if (c.moved === true && o.subsections.length > 1) o.moved = true; // sous-parties déplacées au plan : son texte n'a pas encore suivi
     if (c.auto === true && !o.subsections.length && !o.writtenPages) o.auto = true; // ouvert d'office par l'éditeur, encore vide (planBlank)
+    if (c.autoT === true && !o.subsections.length) o.autoT = true; // venu de l'éditeur avant qu'un total soit choisi, pas encore retouché (noTotalYet)
     docRef(c, o);
     crew(c, o);
     return o;
@@ -2236,11 +2237,6 @@ const pageWord = n => plural(Math.round(n * 10) / 10, 'page', 'pages');
 const writtenLabel = n => (Math.round(n * 10) / 10 >= 2 ? 'pages rédigées' : 'page rédigée');
 const writtenWords = n => `${fmt1(n)} ${writtenLabel(n)}`;
 
-/* Tant que le rythme repose sur peu de pages (suivi de moins de quatre semaines, ou moins d'une douzaine de pages
-   en mémoire), une seule page déplace la date de plusieurs mois : on l'affiche, mais on ne chiffre pas encore ce
-   que « rapporte » une page. */
-const steadyPace = p => p.basis === 'recent' && p.tracked >= 28 && p.pages >= 12;
-
 /** Le jour où le rythme de la personne remplacera l'hypothèse : « lundi 11 janvier », ou « dès vos premières pages ». */
 function ownPaceWhen(p) {
   if (!state.trackedSince) return 'après deux semaines de suivi';
@@ -2254,6 +2250,16 @@ const endWords = (day, today) => (diffDays(today, day) < NEAR_END ? fmtDateShort
 /** Ce qu'il faut tenir, ramené à la journée : « 1,2 page par jour d'écriture », « une demi-page 3 jours sur 5 ». */
 function perDayWords(fc) {
   return dayPace(fc.perWritingDay || 0, fc.perWeek, state.writingDays.length, fmt1).join(' ');
+}
+
+/**
+ * Moins de sept jours pour finir : un nombre par semaine demanderait plus de pages qu'il n'en reste. On dit alors ce qui reste, et pour quand :
+ * { n, by }, comme dans un groupe (groupes.js, paceLine). null le reste du temps.
+ */
+function lastDays(fc) {
+  const today = todayKey();
+  if (!(fc.need > 0) || diffDays(today, fc.writingEnd) >= 7) return null;
+  return { n: Math.max(0.1, tenth(fc.remaining)), by: fc.writingEnd === today ? 'aujourd\'hui' : `pour le ${sayDate(fc.writingEnd, today)}` };
 }
 
 /** Ce que la date demande aujourd'hui, ou avec d'autres pauses : { perDay, perWeek, days }. */
@@ -2271,6 +2277,7 @@ const shiftWords = (was, now, how) => paceShift(was, now, state.writingDays.leng
 function verdictOf(fc) {
   if (fc.status === 'done') return state.deadline < todayKey() ? null : { cls: 'ok', text: state.group && Groupe.leaves(state.chapters).every(l => l.review === 'ok') ? 'tout est relu' : 'place à la relecture' };
   if (fc.status === 'overdue') return { cls: 'late', text: state.deadlineMonth ? 'mois passé : à ajuster' : 'date passée : à ajuster' };
+  if (!fc.projectedEnd) return null;                                    // pas encore de date à ce rythme : rien à comparer
   if (fc.status === 'ontrack') return { cls: 'ok', text: fc.margin >= 7 ? `${spanWords(fc.slack)} d'avance` : 'dans les temps' };
   if (fc.status === 'behind' && !fc.late) return { cls: 'warn', text: fc.slack >= 7 ? `à temps, avec ${spanWords(fc.slack)} pour relire` : 'à temps, mais tout juste' };
   return null;
@@ -2350,11 +2357,12 @@ function renderVelocity(fc) {
   const today = todayKey();
   const p = fc.pace;
   const v = fc.velocity;
-  const need = fc.need || 0;
+  const last = lastDays(fc);
+  const need = last ? 0 : fc.need || 0;
   const done = fc.status === 'done';
   // Rien à montrer : pas de rythme, pas de rythme à tenir (le bloc du dépôt invite déjà à fixer une date)
   const line = state.group ? Groupe.paceLine(state, fc, today) : null;
-  const empty = done || fc.total === 0 || (line ? !line.fact : !(v > 0) && !(need > 0));
+  const empty = done || fc.total === 0 || (line ? !line.fact : !(v > 0) && !(fc.need > 0));
   box.classList.toggle('hidden', empty);
   if (empty) { setText('paceNow', '—'); setText('paceNeed', '—'); togglePaceHow(false); return; }
 
@@ -2374,9 +2382,9 @@ function renderVelocity(fc) {
     if (dir) tr.setAttribute('aria-label', dir === 'flat' ? 'stable depuis quatre semaines' : `${t > 0 ? 'en hausse' : 'en baisse'} de ${fmt1(Math.abs(t))} page par semaine en quatre semaines`);
     else tr.removeAttribute('aria-label');
   }
-  setText('paceNeed', need > 0 ? `${fmtPace(need)}\u00A0p./sem.` : '—');
+  setText('paceNeed', last ? `${fmt1(last.n)}\u00A0p. ${last.by}` : need > 0 ? `${fmtPace(need)}\u00A0p./sem.` : '—');
   const needEl = document.getElementById('paceNeed');
-  if (needEl) needEl.parentElement.classList.toggle('hidden', !(need > 0));
+  if (needEl) needEl.parentElement.classList.toggle('hidden', !last && !(need > 0));
   // Le record : la meilleure semaine, une fois qu'il y en a quelques-unes à comparer
   const best = p.tracked >= 21 ? bestWeek(state) : null;
   const bestEl = document.getElementById('paceBest');
@@ -2411,7 +2419,7 @@ function renderVelocity(fc) {
         ? `Vos <b>${fmt1(day)}\u00A0pages</b> d'aujourd'hui ont avancé la fin <b>${byWords(fc.gainToday)}</b>.`
         : `Votre <b>${day < 0.95 ? 'bout de page' : 'page'}</b> d'aujourd'hui a avancé la fin <b>${byWords(fc.gainToday)}</b>.`);
     }
-    if (fc.status === 'behind' && fc.missing > 0) {
+    if (fc.status === 'behind' && fc.missing > 0 && !last) {
       const m = Math.max(0.1, Math.round(fc.missing * 10) / 10);
       bits.push(`Il manque <b>${fmt1(m)}\u00A0${pageWord(m)} par semaine</b> pour ${fc.late ? 'arriver à l\'heure' : 'avoir le temps de relire'}.`);
     } else if (fc.status === 'nopace') {
@@ -2440,8 +2448,10 @@ function renderPaceFact(fc) {
     const aim = fc.status === 'behind' && !fc.late ? 'avoir le temps de relire' : 'être à l\'heure';
     const same = fmtPace(v) === fmtPace(need);          // au dixième près : deux fois le même nombre ne dirait rien
     const month = lately(fc);
+    const last = lastDays(fc);
     fact = `${fmtPace(v)}\u00A0${pageWord(v)} par semaine`;
     if (paused) sub = paused;
+    else if (last) sub = `il en reste ${fmt1(last.n)}, à finir ${last.by}`;
     else if (fc.status === 'behind') sub = month ? `${fmtPace(month)} ces quatre dernières semaines : c'est ce qu'il faut` : same ? `à très peu près ce qu'il faut pour ${aim}` : `il en faut ${fmtPace(need)} pour ${aim}`;
     // Quand la fin est tout près, un jour pris sur la relecture suffit à être à l'heure en écrivant un peu moins que ce nombre
     else if (fc.status === 'ontrack' && need > 0) sub = same || need > v ? `juste ce qu'il faut pour ${aim}` : `${fmtPace(need)} ${need >= 2 ? 'suffisent' : 'suffit'} pour ${aim}`;
@@ -2493,9 +2503,11 @@ function paceHowHTML(fc) {
     const h = diffDays(today, fc.projectedEnd);
     const span = h < 21 ? 'à quelques jours près' : monthSpan(addDays(today, Math.round(h * (1 - END_MARGIN))), addDays(today, Math.round(h * (1 + END_MARGIN))));
     out.push(`C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins. Ici, ${span}.`);
+  } else if (v > 0 && fc.status !== 'done') {
+    out.push('La <b>date</b> de fin s\'affichera après quelques bonnes semaines : pour l\'instant, une seule page la ferait trop bouger.');
   }
   if (fc.writingEnd && fc.status !== 'done') {
-    out.push(`<b>À tenir</b> : le rythme pour écrire la dernière page le ${fmtDateShort(fc.writingEnd)}${fc.proof > 0 ? ` et garder ${spanWords(fc.proof)} pour relire avant ${W().dl.the}. Ce temps se règle avec « Modifier », à côté de la date` : ''}.`);
+    out.push(`<b>À tenir</b> : ${lastDays(fc) ? 'ce qui reste à écrire, pour finir' : 'le rythme pour écrire la dernière page'} le ${fmtDateShort(fc.writingEnd)}${fc.proof > 0 ? ` et garder ${spanWords(fc.proof)} pour relire avant ${W().dl.the}. Ce temps se règle avec « Modifier », à côté de la date` : ''}.`);
   }
   return out.map(t => `<p>${typo(t)}</p>`).join('');
 }
@@ -3630,9 +3642,9 @@ function pagesCtlHTML(leafId, chId, ssId, written, target) {
 
 /** Un nombre de pages tel qu'on le tape et qu'on le lit : « 12,5 ». */
 const pagesField = v => String(tenth(v || 0)).replace('.', ',');
-/** Pendant la frappe : rien que des chiffres et une virgule ; un champ vidé n'efface rien, on attend la suite. */
+/** Pendant la frappe : rien que des chiffres et une virgule, ou « 400 mots » ; un champ vidé n'efface rien, on attend la suite. */
 function pagesOk(el) {
-  const clean = el.value.replace('.', ',').replace(/[^\d,]/g, '').replace(/(,\d?).*$/, '$1');
+  const clean = /\d( | ?[a-zé].*)$/i.test(el.value) ? el.value : el.value.replace('.', ',').replace(/[^\d,]/g, '').replace(/(,\d?).*$/, '$1');
   if (clean !== el.value) el.value = clean;
   fitNum(el);
   return /\d/.test(clean);
@@ -3717,7 +3729,7 @@ const chPagesHTML = (ch, w, t) => `<button type="button" class="ch-written" titl
 const titleField = (title, save, label) => `<span class="title-box" data-v="${esc(title)}" onclick="event.stopPropagation()"><textarea class="editable" rows="1" maxlength="300" autocomplete="off" enterkeyhint="done"
           oninput="this.parentNode.dataset.v=this.value" onblur="${save}"
           onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur()}" title="Cliquez pour modifier" aria-label="${label}">${esc(title)}</textarea></span>`;
-/** La poignée se glisse ; un simple toucher ouvre la partie dans « Modifier mon plan », où « Monter » et « Descendre » font la même chose. */
+/** La poignée se glisse à la souris ; un simple clic ouvre la partie dans « Modifier mon plan », où « Monter » et « Descendre » font la même chose. */
 const gripHTML = (cls, id) => `<span class="${cls}" onclick="event.stopPropagation(); openPlanEdit('${id}')" title="Glisser pour déplacer" aria-hidden="true">${icon('grip')}</span>`;
 
 function buildChapterHTML(ch) {
@@ -3918,11 +3930,11 @@ function addChapterInline() {
   planGrew(`« ${trunc(title, 40)} » ajouté${state.group ? 'e' : ''}${next ? ` avant « ${trunc(next.title, 40)} »` : ''}.`, was, snap);
 }
 /** Le plan s'est allongé d'ici : on dit où, et de combien. Un total ne grossit pas sans un mot. */
-function planGrew(what, was, snap) {
+function planGrew(what, was, snap, undone = 'Ajout annulé') {
   const total = totals().total;
   const more = total - was;
   toast(typo(`${what}${more > 0 ? ` ${fmtInt(more)} ${pageWord(more)} de plus au plan, ${fmtInt(total)} en tout.` : ''}`), '',
-    { undo: true, duration: 7000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Ajout annulé') } });
+    { undo: true, duration: 7000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, undone) } });
 }
 
 /** Un plan tient en quelques mots par ligne ; plusieurs centaines de mots en paragraphes, c'est un document. */
@@ -3944,7 +3956,7 @@ function takeDocument(html, text) {
   linkDocument(link);
 }
 
-/** Collage dans le champ « ajouter un chapitre » (plusieurs lignes : tout un plan, qui s'ajoute au vôtre) ou dans la zone de saisie du plan (inText). */
+/** Collage dans le champ « ajouter un chapitre » (plusieurs lignes : tout un plan, qui rejoint le vôtre) ou dans la zone de saisie du plan (inText). */
 function handlePlanPaste(e, inText) {
   const text = e.clipboardData ? e.clipboardData.getData('text') : '';
   if (text && isDocument(text)) {
@@ -3960,7 +3972,7 @@ function handlePlanPaste(e, inText) {
   if (!requireReady()) return;
   const snap = snapshotState();
   const was = totals().total;
-  const r = Plan.graft(state.chapters, planToChapters(plan, 0));
+  const r = Plan.paste(state.chapters, pastedPlan(text), { team: () => !!state.group, keeps: id => heldOf(id).some });
   if (!r.ok) { toast('Tout est déjà dans votre plan.'); return; }
   planMoved(r);
   saveNow();
@@ -3968,7 +3980,19 @@ function handlePlanPaste(e, inText) {
   const n = state.chapters.filter(c => r.fresh.includes(c.id)).length;
   const s = r.fresh.length - n;
   const [what, many] = n ? [`${n} ${state.group ? `partie${n > 1 ? 's' : ''} ajoutée` : `chapitre${n > 1 ? 's' : ''} ajouté`}`, n > 1] : [`${s} sous-partie${s > 1 ? 's' : ''} ajoutée`, s > 1];
-  planGrew(`${what}${many ? 's' : ''}.`, was, snap);
+  if (r.whole) planGrew('Le plan collé a pris la place du vôtre.', was, snap, 'Votre plan est revenu comme avant.');
+  else planGrew(`${what}${many ? 's' : ''}.`, was, snap);
+}
+/** Un plan collé, prêt à rejoindre le sien (Plan.paste). typed : le collage donne ses pages ; les autres suivent la moyenne de ce qui existe. */
+function pastedPlan(text) {
+  const plan = parsePlanText(text);
+  const chapters = planToChapters(plan, 0);
+  plan.forEach((c, i) => {
+    const each = c.subs.some(s => s.target);
+    if (c.target && !each) chapters[i].typed = true;                    // pour tout le chapitre : ses sous-parties se les partagent
+    c.subs.forEach((s, j) => { if (s.target || (c.target && each)) chapters[i].subsections[j].typed = true; });
+  });
+  return chapters;
 }
 
 /** Le poids d'une partie quand on répartit des pages : une introduction ou une conclusion est plus courte qu'un chapitre. */
@@ -4234,7 +4258,7 @@ const planEdit = createPlanEdit({
   review: id => (state.group ? null : { label: 'Relecture', now: (findCh(id) || {}).review || '', all: [['sent', W().reader.sentTo], ['revise', 'À corriger'], ['ok', 'Validé']] }),
   setReview: (id, v) => markReview(id, v),
   remind: id => remindSupervisor(id),
-  readPlan: text => planToChapters(parsePlanText(text), 0),
+  readPlan: pastedPlan,
   isDocument,
   readDocument: takeDocument,
   templates: () => openTemplateModal(),
@@ -4419,8 +4443,9 @@ function leafFloor(leaf) {
 function floorToast(floor) {
   toast(`${fmt1(floor)}\u00A0p. ${floor >= 2 ? 'viennent' : 'vient'} de votre texte : pour en retirer, coupez dans l'éditeur. Pour changer l'objectif, touchez le nombre souligné.`, '', { key: 'floor', duration: 8000 });
 }
-/** Une saisie de pages : « 12 », « 12,5 » ou « 12.5 », au dixième. */
-const pagesTyped = raw => Math.max(0, tenth(parseFloat(String(raw).replace(',', '.'))) || 0);
+/** Une saisie de pages : « 12 », « 12,5 » ou « 12.5 », au dixième. « 400 mots » et « 2 000 signes » font les pages de son document (work.js). */
+const readLength = raw => lengthTyped(raw, ownWords());
+const pagesTyped = raw => (readLength(raw) || { pages: 0 }).pages;
 /** Dans « J'ai écrit », « −1 » se comprend : une page à retirer. */
 const pagesSigned = raw => { const s = String(raw).trim(); return /^[-−–]/.test(s) ? -pagesTyped(s.slice(1)) || 0 : pagesTyped(s); };
 
@@ -4599,8 +4624,9 @@ function pagesDone(leafId) {
   const t = _typing;
   _typing = null;
   const leaf = leafById(leafId);
-  if (!leaf || !t || t.id !== leafId || t.day !== todayKey() || inSetup()) return;
+  if (!leaf || !t || t.id !== leafId || t.day !== todayKey()) return;
   const net = tenth(leafPages(leaf) - t.v);
+  if ((net > MANY && askMany(leaf, t.v, net)) || inSetup()) return;
   if (net > 0 && saidOther(leaf, net, pageBack(leafId, net, true, todayKey()))) return;
   if (net >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1))) askMore(leafId, net);
   else if (net < 0) {
@@ -4628,6 +4654,38 @@ function pagesAnswer(i) {
   saveNow();
   render();
   if (say) say();                  // après l'enregistrement, qui périme les « Annuler » précédents
+}
+
+/* Un nombre tapé seul, bien au-delà du travail d'un jour : ce sont peut-être des mots. On le demande, et rien ne s'enregistre avant la réponse. */
+const MANY = 40;
+const manyTyped = (raw, usual = 0) => { const x = readLength(raw); return x && !x.unit && x.pages > Math.max(MANY, usual) ? x.n : 0; };
+const asWords = n => { const p = pagesTyped(`${n} mots`); return `environ ${fmt1(p)} ${pageWord(p)}`; };
+/** « 400 pages, ou 400 mots ? » then reçoit le nombre avec son unité. usual : ce que ce jour compte déjà. Renvoie false s'il n'y a rien à demander. */
+function askWords(raw, then, usual = 0) {
+  const n = manyTyped(raw, usual);
+  if (n) askPages(`${fmt1(n)}\u00A0pages, ou ${fmt1(n)}\u00A0mots ?`, [
+    { label: `${fmt1(n)} pages`, fn: () => () => then(`${n} pages`) },
+    { label: `${fmt1(n)} mots`, sub: asWords(n), fn: () => () => then(`${n} mots`) },
+  ]);
+  return !!n;
+}
+/**
+ * La même question sur une ligne du plan, avec celle du jour. La ligne s'enregistre pendant la frappe : elle reprend d'abord ce qu'elle avait (was), et
+ * c'est la réponse qui compte. Le jour où l'on crée son plan, on y note des chapitres déjà écrits : on ne s'étonne que bien au-delà de ce qui est prévu.
+ */
+function askMany(leaf, was, net) {
+  const set = inSetup();
+  const n = manyTyped(document.getElementById('win-' + leaf.id).value);
+  if (!n || (set && n <= 2 * ((leaf.ss || leaf.ch).targetPages || 0))) return false;
+  applyDelta(leaf, -net, !set);
+  const add = (p, count) => () => { const l = leafById(leaf.id); if (l) addPage(l, p, count); };
+  const words = pagesTyped(`${n} mots`);
+  const more = words < was;                 // la partie en a déjà davantage : ces mots s'y ajoutent
+  askPages(set ? `${fmt1(n)}\u00A0pages, ou ${fmt1(n)}\u00A0mots ?` : `Quand avez-vous écrit ces ${fmt1(net)}\u00A0pages ?`, [
+    ...(set ? [{ label: `${fmt1(n)} pages`, fn: () => add(net, false) }] : [{ label: 'Aujourd\'hui', fn: () => add(net, true) }, { label: 'Avant', fn: () => add(net, false) }]),
+    { label: `Ce sont ${fmt1(n)} mots${more ? ' de plus' : ''}`, sub: asWords(n), fn: () => add(more ? words : tenth(words - was), !set) },
+  ]);
+  return true;
 }
 
 function askMore(leafId, n) {
@@ -4791,6 +4849,7 @@ function updateChTarget(chId, rawVal) {
   const ch = findCh(chId);
   if (!ch || ch.subsections.length > 0) return;
   ch.targetPages = Math.max(1, parseInt(rawVal, 10) || 1);
+  delete ch.autoT;
   _refreshChCard(ch);
   saveDebounced();
   updateDashboard();
@@ -4968,7 +5027,7 @@ function pmDay(b, d) {
 function fillProjectDate() {
   setText('pmDue', state.deadline ? fmtDeadline() : 'pas encore de date');
   setText('pmDueBtn', state.deadline ? 'Modifier' : 'Choisir');
-  document.getElementById('pmGoal').value = state.dailyGoal || '';
+  document.getElementById('pmGoal').value = String(state.dailyGoal || '').replace('.', ',');
   const fc = _lastForecast;
   setText('pmGoalHint', fc && fc.goalIsAuto && state.deadline
     ? `vide, il est automatique (en ce moment ${fmt1(fc.dailyGoal)} p. par jour d'écriture).`
@@ -5030,6 +5089,7 @@ function saveTotal() {
  */
 function aimTotal(total, ch = null) {
   const chapters = ch ? [ch] : state.chapters;
+  for (const c of chapters) delete c.autoT;
   const goal = toPlan(total, chapters);
   if (Plan.fitTotal(chapters, goal).ok) return true;
   if (!state.group || !stretch(total, chapters)) rescaleTargets(goal, chapters);
@@ -5068,8 +5128,17 @@ function saveProject() {
   const totalRaw = document.getElementById('pmTotal').value.trim();
   if (start && !isDayKey(start)) { toast('Date de début invalide', 'warn'); return; }
   if (state.deadline && start && state.deadline <= start) { toast(`${W().dl.The} doit venir après le début de la rédaction`, 'warn'); return; }
-  const goal = goalRaw ? Number(goalRaw.replace(',', '.')) : null;
+  const aim = readLength(goalRaw);
+  const goal = !aim ? 0 : aim.unit && aim.unit !== 'pages' ? aim.pages : aim.n;
   if (goalRaw && !(goal > 0)) { toast('Objectif quotidien invalide', 'warn'); return; }
+  if (goal > 50) {        // « 500 » : sans doute des mots. L'objectif s'arrête à cinquante pages, mais pas sans le dire
+    if (aim.unit) toast('Un objectif du jour va jusqu\'à 50 pages.', 'warn');
+    else askPages(`${fmt1(goal)} mots par jour ?`, [
+      { label: `Oui, ${fmt1(goal)} mots`, sub: asWords(goal), fn: () => () => { document.getElementById('pmGoal').value = `${goal} mots`; saveProject(); } },
+      { label: 'Non, je corrige', sub: 'Un objectif va jusqu\'à 50 pages' },
+    ]);
+    return;
+  }
   const total = totalRaw ? parseInt(totalRaw, 10) : 0;
   if (totalRaw && !(total > 0)) { toast('Objectif total invalide', 'warn'); return; }
   state.documentTitle = name.slice(0, 200);
@@ -5077,7 +5146,7 @@ function saveProject() {
   if (WORK_TYPES.includes(work)) state.workType = work;
   if (!state.group) {
     state.startDate  = start || null;
-    state.dailyGoal  = goal ? Math.min(50, goal) : null;
+    state.dailyGoal  = goal || null;
     state.introLast  = document.getElementById('pmIntroLast').checked;
   }
   if (total > 0 && total !== Math.round(totals().total)) aimTotal(total);
@@ -5320,6 +5389,7 @@ function saveLog() {
   if (!pages && !note) { toast('Indiquez des pages ou une petite note', 'warn'); return; }
   const only = logDayOnly();
   if (pages && !leaf && !only) { toast('Choisissez une partie', 'warn'); return; }
+  if (askWords(document.getElementById('logPages').value, said => { document.getElementById('logPages').value = said; saveLog(); })) return;
   if (pages < 0 && !only) { takeBack(leaf, -pages, day, note); return; }
   const snap = snapshotState();
   const from = only ? logFrom(pages) : null;
@@ -5403,6 +5473,7 @@ const agenda = createAgenda({
   fixAim: day => { const leaf = fixAim(day); return leaf ? leaf.id : ''; },
   fixParts: day => fixLeaves(day).map(l => ({ id: l.id, title: leafTitle(l), ch: l.ss ? l.ch.title : '' })),
   fixSaid, fixDay, moveDay,
+  readLength, askWords: (raw, then, usual) => askWords(raw, said => then(pagesTyped(said)), usual),
   parts: dayParts,
   deposits: givesDoc,
   ui: { esc, fmt1, typo, icon, toast, openModal, workBits, sectionLabel, download: downloadBlob },
@@ -6237,7 +6308,7 @@ function buildDocxRows(m) {
     }];
   } else {
     m.rows = o.chapters.map(c => ({
-      ...node(c.title, c.words, c.pages, c.segs), ownWords: c.ownWords, ownPages: c.ownPages || 0,
+      ...node(c.title, c.words, c.pages, c.segs), label: c.label || '', ownWords: c.ownWords, ownPages: c.ownPages || 0,
       children: c.children.map(x => node(x.title, x.words, x.pages, x.segs)),
     }));
   }
@@ -7634,7 +7705,7 @@ function docxRowHTML(m, node, i, j, r) {
   return `<div class="dx-row ${isCh ? 'dx-ch' : 'dx-ss'}${node.include ? '' : ' off'}">
     <label class="dx-check"><input type="checkbox" ${node.include ? 'checked' : ''} ${node.locked ? 'disabled' : ''}
       onchange="docxToggle(${i},${j},this.checked)" aria-label="Suivre cette partie"></label>
-    <div class="dx-main"><div class="dx-title">${esc(node.title)}</div><div class="dx-meta">${bare ? 'Titre seul' : `${fmtInt(words)} mot${words > 1 ? 's' : ''}`} · <b>${fmt1(node.pg)} p.</b>${ready && node.include && !kids.length ? ` sur ${fmtInt(node.target)} prévues` : ''}</div></div>
+    <div class="dx-main"><div class="dx-title">${esc(node.label || node.title)}</div><div class="dx-meta">${bare ? 'Titre seul' : `${fmtInt(words)} mot${words > 1 ? 's' : ''}`} · <b>${fmt1(node.pg)} p.</b>${ready && node.include && !kids.length ? ` sur ${fmtInt(node.target)} prévues` : ''}</div></div>
     <div class="dx-map">${ctl}</div>
   </div>`;
 }
@@ -9390,7 +9461,7 @@ function applyTemplate(idx) {
 let _chaptersSortable = null;
 
 function initSortable() {
-  if (!window.Sortable) return;
+  if (!window.Sortable || matchMedia('(hover: none), (pointer: coarse)').matches) return;        // au doigt, on fait défiler : l'ordre se change dans « Modifier »
   const container = document.getElementById('chaptersContainer');
   if (!container || container.querySelector('.empty-state')) return;
 
@@ -9988,7 +10059,7 @@ function loadWriter() {
       pages: writerPages, keepPages: writerKeepPages, credit: writerCredit, time: addWritingTime,
       blank: planBlank, begun: writerBegun, aims: writerAims, aim: writerAim, planned: () => totals().total,
       dropBlank() { if (planBlank()) state.chapters = []; },
-      addChapter: writerAddChapter, likelyPages, renameChapter: writerRenameChapter,
+      addChapter: writerAddChapter, likelyPages: nextPages, renameChapter: writerRenameChapter,
       atWork: () => { const l = currentLeaf(); return l ? l.ch.id : ''; },
       renameSub: writerRenameSub, titlesMet: writerTitlesMet, orderMet: writerOrderMet,
       planOpen: () => planEdit.isOpen(),
@@ -10259,7 +10330,16 @@ function writerAims(ids) {
  */
 /** Les pages prévues d'un chapitre de plus : la moyenne des autres, sinon la longueur courante pour ce type d'écrit. */
 const likelyPages = () => avgTarget(state.chapters.map(c => chapterStats(c).tP), likelyChapter(state.workType));
+/** Que des textes ouverts dans l'éditeur, leurs pages jamais retouchées : personne n'a encore choisi de total, le plan s'allonge avec eux. */
+const noTotalYet = () => planBlank() || state.chapters.every(c => c.autoT && !c.subsections.length);
+/** Ce qu'on propose à un nouveau texte : sa part du total choisi, dans la limite de ce que les autres ont encore à écrire. */
+function nextPages() {
+  const { total } = totals();
+  const room = total - leastIn(state.chapters);
+  return noTotalYet() || room < 1 ? likelyPages() : Math.max(1, Math.round(Math.min(total / (state.chapters.length + 1), room)));
+}
 
+/** pages : celles d'un « Nouveau texte ». Un total déjà choisi ne bouge pas pour lui : il prend sur ce qui reste à écrire, et le message propose de viser plus. */
 function writerAddChapter(title, id, first = false, auto = false, pages = 0) {
   const t = String(title || '').trim().slice(0, 300);
   if (!t) return null;
@@ -10269,9 +10349,21 @@ function writerAddChapter(title, id, first = false, auto = false, pages = 0) {
     id: wanted && !taken ? wanted : uid(), title: t, expanded: true,
     targetPages: pages > 0 ? Math.min(999, Math.round(pages)) : likelyPages(), writtenPages: 0, subsections: [],
   };
+  const open = noTotalYet();
+  const goal = pages > 0 && !open ? Plan.totalOf(state.chapters) : 0;
+  if (open && (auto || pages > 0)) for (const c of [ch, ...state.chapters]) c.autoT = true;
   if (auto) ch.auto = true;
   else for (const c of state.chapters) delete c.auto;        // le plan commence : celui d'avant en fait partie
   if (first) state.chapters.unshift(ch); else state.chapters.push(ch);
+  if (goal > 0) {
+    const aim = new Map(leavesOf(state.chapters).map(x => [x.id, x.targetPages || 0]));      // s'il s'ajoutait au reste
+    const more = totals().total;
+    holdTotal(state.chapters, goal, [ch.id]);
+    const { total } = totals();
+    // Une fois le texte ouvert, sans quoi le message recouvrirait la question posée en haut de la première feuille (toast)
+    setTimeout(() => toast(`« ${trunc(t, 44)} » est maintenant dans votre plan. Votre objectif reste ${fmtInt(total)}\u00A0${pageWord(total)}.`, '',
+      { key: 'wr-new', duration: 9000, action: { label: `Viser ${fmtInt(more)} pages`, fn: () => docxAim(aim, more) } }), 700);
+  }
   saveNow();
   writerRenderSoon();
   return ch.id;
@@ -10506,10 +10598,13 @@ const SPELLED = ['', 'une', 'deux', 'trois', 'quatre', 'cinq', 'six', 'sept', 'h
 /**
  * « Il en faut 3,7 par semaine : 3,8 ces quatre dernières semaines, 2,3 sur douze. » Les nombres du tableau de bord, côte à côte.
  * Tant que le Journal n'a pas de rythme à annoncer là-bas, il n'en annonce pas ici ; quand tout est écrit, plus besoin d'en dire un.
+ * Les derniers jours : « Il reste 6,5 pages, à finir pour le 6 janvier. »
  */
 function paceWords(fc) {
   if (state.group || fc.status === 'done' || !fc.total) return '';      // le bilan d'un groupe dit ce qui est écrit et par qui, pas à quelle vitesse
   const p = fc.pace;
+  const last = lastDays(fc);
+  if (last) return `Il reste ${fmt1(last.n)}\u00A0${pageWord(last.n)}, à finir ${last.by}.`;
   const rate = v => (v > 0 && v < 0.05 ? 'moins de 0,1' : fmt1(v));
   const weeks = Math.round(p.weeks);
   const said = [];

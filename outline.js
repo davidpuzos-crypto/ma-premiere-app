@@ -9,6 +9,7 @@
    Sortie : { chapters: [{ title, level, ownWords, words, ownPages, pages,
                            children: [{ title, level, words, pages }] }],
               front, frontPages, mode, chapterLevel, subLevel, levels }
+            label, en plus : le nom au plan du texte d'ouverture d'une grande partie (« Partie II. La ville, introduction »)
    Les pages suivent partout le même chemin que les mots.
 
    Le suivi a deux étages (chapitres, sous-sections) ; un document
@@ -138,7 +139,8 @@ function collect(nodes, decide, out, st, top) {
     }
     // Enveloppe : son texte d'ouverture
     if (kind === 'title') { st.front += node.own; st.frontP += node.ownP; st.frontSegs.push(node.src); }   // résumé, dédicace… avant le premier chapitre
-    else if (node.own >= PART_INTRO_MIN) out.push({ title: node.title, level: node.level, ownWords: node.own, words: node.own, ownPages: node.ownP, pages: node.ownP, segs: [node.src], children: [] });
+    // (label : son nom au plan ; sous celui de la partie entière, on la croirait longue d'une page)
+    else if (node.own >= PART_INTRO_MIN) out.push({ title: node.title, label: `${node.title}, introduction`, level: node.level, ownWords: node.own, words: node.own, ownPages: node.ownP, pages: node.ownP, segs: [node.src], children: [] });
     else { st.carry += node.own; st.carryP += node.ownP; st.carrySegs.push(node.src); }                    // compté avec le chapitre qui suit
     collect(node.kids, decide, out, st, false);
   }
