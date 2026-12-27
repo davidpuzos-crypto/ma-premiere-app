@@ -1539,6 +1539,19 @@ async function begin(page, type, way) {
     assert.match(await page.textContent('#linkedList'), /Ma thèse.*Google Docs · lu aujourd'hui · 17 p\./s);
     assert.equal(await page.getAttribute('#linkedList a.lk-btn', 'href'), `https://docs.google.com/document/d/${ID}/edit`);
     await page.click('#docxModal >> text=Fermer');
+    // Un chapitre retiré du plan est toujours dans le document : « déjà à jour » ne laisse pas croire qu'il compte
+    const gone = d.chapters[d.chapters.length - 1];
+    const whole = JSON.parse(JSON.stringify(d));
+    await page.click(`#ch-${gone.id} .chapter-header .btn-more:last-child`);
+    await page.click('#planModal [data-pe="delete"]');
+    await page.click('#planModal [data-pe="gone"]');
+    await page.click('#peDone');
+    await page.waitForTimeout(400);
+    await page.click('#tdPrimary');
+    await toastSeen(page, /^Déjà à jour\s: votre document n'a pas changé\. «\sConclusion générale\s», retirée de votre plan, ne compte pas\./, 20000);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([d.chapters.length, written(d)], [whole.chapters.length - 1, written(whole) - gone.writtenPages]);
     // Le partage a été retiré : message clair, rien n'est perdu
     remote.shared = false;
     await page.click('#tdPrimary');
@@ -7871,6 +7884,30 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     d = await docOf(page, uid);
     assert.equal(d.chapters[5].id, concl.id);
     near(d.chapters[5].writtenPages, concl.writtenPages, 0.06, 'ses pages reviennent avec lui');
+    // Et tout le reste : ses pages prévues, celles qu'on y avait notées à la main, sa place dans le plan ; la journée ne bouge pas
+    await page.click('.sidebar [data-view="these"]');
+    await page.fill('#ch-c1 .target-input', '23');
+    await page.press('#ch-c1 .target-input', 'Enter');
+    await page.click('#ch-c1 .pg-btn.plus');
+    await flush(page);
+    const was = await docOf(page, uid);
+    near(pagesIn(was, 'c1') - pagesIn(d, 'c1'), 1, 0.01);
+    await page.click('#ch-c1 .chapter-header .btn-more:last-child');
+    await page.click('#planModal [data-pe="delete"]');
+    await page.click('#planModal [data-pe="gone"]');
+    await page.click('#peDone');
+    await flush(page);
+    assert.ok(target(await docOf(page, uid)) < target(was));
+    await goWrite(page);
+    if (!(await page.isVisible('#wrLib'))) await edList(page);
+    await page.click('#wrLib .lib-list li:has-text("Introduction") button:has-text("Remettre au plan")');
+    await toastSeen(page, /de nouveau dans votre plan/);
+    await flush(page);
+    d = await docOf(page, uid);
+    assert.deepEqual([titles(d), target(d), d.chapters.find(c => c.id === 'c1').targetPages], [titles(was), target(was), 23]);
+    near(pagesIn(d, 'c1'), pagesIn(was, 'c1'), 0.06, 'la page notée à la main aussi');
+    near(dayOf(d), dayOf(was), 0.06, 'la journée');
+    await edChapter(page, 'Conclusion');
 
     // 4. Deux onglets sur le même chapitre : un seul écrit, l'autre le dit et prend la suite quand on veut
     await edReady(page);
@@ -14832,6 +14869,22 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.ok(dayOf(d) >= 0.9 && dayOf(d) <= 1.4, `une page dans la journée : ${dayOf(d)}`);
     assert.match(await l.page.textContent('#dbDeadline'), /Quand voulez-vous avoir fini/);
     assert.deepEqual(await doctoral(l.page), []);
+    // Un seul chapitre ouvert : personne n'a dit la longueur du livre. Pas de date de fin d'après ce chapitre : on la demande, et la date vient avec
+    const end = async () => [await said(l.page, 'sEndKicker'), await said(l.page, 'sEndDate'), await said(l.page, 'sEndIn')];
+    assert.deepEqual(await end(), ['Dernière page', 'Quelle longueur en tout ?', 'pour estimer votre date de fin']);
+    await l.page.click('#sEndDate button');
+    await l.page.waitForSelector('#totalModal:not(.hidden)');
+    assert.equal(await l.page.inputValue('#totalInput'), '', 'une longueur que personne n\'a choisie ne se propose pas');
+    await l.page.selectOption('#totalUnit', 'pages');
+    await l.page.fill('#totalInput', '240');
+    await l.page.click('#totalModal .btn-primary');
+    await flush(l.page);
+    assert.equal(target(await docOf(l.page, 'u_ouv2')), 240);
+    assert.match((await end())[0], /^Fin, à une page par jour/);
+    assert.match((await end())[1], /^\d{1,2}(er)? \S+ \d{4}$/);
+    await l.page.click('.toast:has-text("Objectif : 240") .toast-act');     // « Annuler » : la question revient
+    await flush(l.page);
+    assert.equal((await end())[1], 'Quelle longueur en tout ?');
     // Le grade suivant parle le langage du livre
     assert.doesNotMatch(await l.page.textContent('#hero'), /problématique|dépôt|soutenance/);
     // Autre chose finalement : tout suit
@@ -18435,6 +18488,44 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(await page.locator('#planModal [data-id="s2"]').count(), 1);
     await done();
     assert.deepEqual(peShape(await last()), peShape(start));
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Modifier mon plan au téléphone : un chapitre replié le reste, se déplie d\'un geste, et montre ce qui y arrive', async () => {
+    const doc = peDoc();
+    doc.chapters[1].expanded = false;
+    const { ctx, page, last, open, part, pe, done } = await peOpen('u_pe_plie', { doc });
+    const subs = () => page.$$eval('#planModal [data-ch="c2"] > li', l => l.map(x => x.textContent.replace(/\s+/g, ' ').trim()));
+    await open();
+    // 1. Une ligne à la place des sous-parties, de la hauteur d'un doigt
+    assert.deepEqual(await subs(), ['2 sous-parties']);
+    const fold = await boxOf(page, '#planModal .pe-fold button');
+    assert.ok(fold.bottom - fold.top >= 44, `${fold.bottom - fold.top} px`);
+    await page.tap('#planModal [data-ch="c2"] [data-pe="unfold"]');
+    assert.deepEqual(await subs(), ['Le village12 p.', 'Les entretiens8 p.']);
+    // 2. Refermée puis rouverte, la fenêtre suit de nouveau le tableau de bord, qui n'a pas bougé
+    await done();
+    assert.equal((await last()).chapters[1].expanded, false);
+    await open();
+    assert.deepEqual(await subs(), ['2 sous-parties']);
+    // 3. « Résultats », prévu mais pas commencé, reçoit « Conclusion » : pas de « Résultats, début » vide, ses pages prévues vont avec elle
+    await part('c5');
+    await pe('into');
+    await page.tap('#planModal [data-pe="goto"][data-v="c4"]');
+    let d = await last();
+    assert.deepEqual(peShape(d)[3], ['Résultats', [['Conclusion', 30, 0]]]);
+    assert.deepEqual([target(d), written(d), await toasts(page)], [90, 13, []]);
+    // 4. Dans le chapitre replié : il se déplie, on voit où elle est arrivée
+    await pe('into');
+    await page.tap('#planModal [data-pe="goto"][data-v="c2"]');
+    d = await last();
+    assert.deepEqual(peShape(d)[1], ['Présentation du terrain et de ses habitants', [['Le village', 12, 3], ['Les entretiens', 8, 0], ['Conclusion', 30, 0]]]);
+    assert.equal(await page.isVisible('#planModal [data-ch="c2"] [data-id="c5"]'), true);
+    assert.equal(target(d), 90);
+    for (let i = 0; i < 2; i++) await pe('undo');
+    await done();
+    assert.deepEqual(peShape(await last()), peShape(doc));
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

@@ -313,11 +313,12 @@ function defaultState() {
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
     // frappe, layout = mise en page (voir paper.js), own = chapitres comptés d'après leur texte ({ id: true | false })
     // off = pages écrites ailleurs avant l'éditeur, qui s'ajoutent au texte ({ id de chapitre ou de sous-partie : pages })
+    // gone = chapitres retirés du plan dont le texte reste ici : ce que « Remettre au plan » leur rend ({ id: [pages prévues, pages notées à la main, rang, compté d'après son texte (0 ou 1)] })
     // twin = celles qu'on vient d'y noter, et que le texte va peut-être recevoir à son tour ({ id: [pages du texte, pages notées, jour] })
     // cite = les citations ; word : les réglages de Zotero du dernier fichier Word importé ({ style, locale, noteType, bibl }), rendus à l'export
     // moves = parties dont le passage n'a pas encore rejoint, dans les textes, la place que le plan lui donne (voir plan.js)
     // cover = la page de titre et le sommaire à l'export : on (null : pas encore choisi), line = la ligne libre sous le nom
-    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, twin: {}, moves: [], cite: {}, cover: { on: null, line: '' } },
+    writer: { store: '', dev: '', on: null, asked: false, typo: true, layout: {}, own: {}, off: {}, twin: {}, gone: {}, moves: [], cite: {}, cover: { on: null, line: '' } },
   };
 }
 
@@ -624,6 +625,10 @@ function normalizeState(d) {
     if (isObj(w.off)) {
       const leaves = new Set(s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)]));
       for (const [k, v] of Object.entries(w.off)) if (leaves.has(k) && Number(v) > 0) s.writer.off[k] = Math.min(9999, Math.round(Number(v) * 10) / 10);
+    }
+    if (isObj(w.gone)) {
+      const here = new Set(s.chapters.flatMap(c => [c.id, ...c.subsections.map(x => x.id)]));
+      for (const [k, t] of Object.entries(w.gone).slice(-100)) if (cleanId(k) && !here.has(k) && Array.isArray(t) && t.length === 4 && t.every(v => v >= 0 && v <= 9999)) s.writer.gone[k] = t.map(Number);
     }
     if (isObj(w.twin)) {
       for (const [k, t] of Object.entries(w.twin)) if (s.writer.off[k] && Array.isArray(t) && t[0] >= 0 && t[1] > 0 && isDayKey(t[2])) s.writer.twin[k] = [tenth(t[0]), tenth(t[1]), t[2]];
@@ -1926,7 +1931,14 @@ const toPlan = (total, chapters) => Plan.totalOf(chapters) - Math.round(totalIn(
 const leastIn = chapters => Math.round(totalIn(chapters) - Plan.totalOf(chapters) + Plan.leastTotal(chapters));
 const totals = () => (state.group ? Groupe.sums(state.chapters) : { total: totalPages(), written: writtenPages() });
 /** La prévision du projet ouvert. Un groupe a fini quand ses dernières parties sont écrites, pas quand la moyenne le dit. */
-const foresee = (t = totals(), today = todayKey(), s = state) => (s.group ? Groupe.teamForecast(s, t, today) : forecast(s, t, today));
+const foresee = (t = totals(), today = todayKey(), s = state) => (s.group ? Groupe.teamForecast(s, t, today) : noLength() ? openEnded(forecast(s, t, today)) : forecast(s, t, today));
+/**
+ * Commencé dans l'éditeur, sans plan : le total n'est que la longueur proposée aux premiers textes. Tant que la personne n'a pas dit celle
+ * du tout, ni la date de fin ni ce qu'il faut écrire par jour ne s'en déduisent (un livre n'est pas fini au bout d'un chapitre) : on la demande.
+ */
+const noLength = () => !state.group && !planBlank() && noTotalYet();
+const openEnded = fc => ({ ...fc, open: true, projectedEnd: null, roughEnd: null, margin: null, slack: null, late: false, need: null, missing: 0, perWritingDay: null, perWeek: null,
+  gainToday: 0, gainPerPage: null, dailyGoal: fc.goalIsAuto ? 1 : fc.dailyGoal, status: fc.status === 'overdue' ? 'overdue' : 'none' });
 
 function ssProgress(ss) {
   if (state.group && Groupe.isWritten(ss, state.chapters.find(c => c.subsections.includes(ss)))) return 100;
@@ -2131,7 +2143,7 @@ function updateDashboard() {
 
   // Le chiffre, la piste d'avancement, les pages
   // Un plan dont on n'a pas encore prévu les pages : ce qui est écrit, et de quoi donner son objectif (jamais « 0 % » ni « sur 0 »)
-  const open = total <= 0;
+  const open = total <= 0 || (fc.open && written >= total);
   setHeroFigure(progress, open ? `${fmt1(written)}\u00A0${pageWord(written)}` : '');
   showIf('sWritten', !open);
   showIf('sOf', !open);
@@ -2141,7 +2153,7 @@ function updateDashboard() {
   animNum('sWritten',   fmt1(written));
   setText('sWrittenLbl', open ? `${written >= 1.95 ? 'rédigées' : 'rédigée'} ·` : writtenLabel(written));
   animNum('sTotal',     open ? 'Donner mon objectif' : fmt1(total));
-  renderLevel(progress, total, written);
+  renderLevel(progress, open ? 0 : total, written);
 
   renderPrognosis(fc);
   renderVelocity(fc);
@@ -2164,7 +2176,7 @@ function markDue(today = todayKey()) {
 
 /** Où en est le texte : la note du jour, les petites phrases, le bingo et la promo en tiennent compte (humour.js). */
 function noteMoment(fc, today) {
-  const stage = stageOf(fc.written, fc.total);
+  const stage = stageOf(fc.written, fc.open ? 0 : fc.total);
   const busy = stage !== 'relecture';
   const left = state.deadline && busy ? diffDays(today, state.deadline) : -1;
   setMoment({ stage, back: busy && !state.group && fc.written > 0 && idleDays(today) >= 7 && missedDays(today) >= 2, soon: left >= 0 && left <= 21, hard: (fc.status === 'behind' && fc.late) || fc.status === 'overdue' });
@@ -2317,6 +2329,9 @@ function renderPrognosis(fc) {
     kicker = 'Rédaction';
     date = 'Terminée';
     sub = 'la dernière page est écrite';
+  } else if (fc.open) {
+    kicker = 'Dernière page';
+    sub = state.deadline ? 'pour savoir combien écrire par jour' : 'pour estimer votre date de fin';
   } else if (fc.projectedEnd && !short) {
     date = endWords(fc.projectedEnd, today);
     // Le jour où les pages l'ont fait avancer, c'est ce gain qui suit ; sinon la marge, d'autant plus large que la date est loin
@@ -2340,8 +2355,9 @@ function renderPrognosis(fc) {
     sub = `votre date à vous s'affichera ${fc.velocity > 0 ? 'après quelques bonnes semaines' : ownPaceWhen(p)}`;     // un rythme, mais plus de dix ans devant soi : ce n'est pas une date
   }
   setText('sEndKicker', kicker);
-  dateEl.textContent = date;
-  dateEl.classList.toggle('is-empty', date === '—');
+  if (!fc.open) dateEl.textContent = date;
+  else if (!dateEl.querySelector('button')) dateEl.innerHTML = '<button type="button" class="num-edit" onclick="askTotal()">Quelle longueur en tout\u00A0?</button>';
+  dateEl.classList.toggle('is-empty', date === '—' && !fc.open);
   dateEl.classList.toggle('is-hypo', hypo);
   setText('sEndIn', typo(sub));
   // Ce que les pages du jour ont fait gagner (chiffré seulement quand le rythme est établi)
@@ -4151,6 +4167,13 @@ function removePart(id) {
   const at = Plan.find(state.chapters, id);
   const away = !at ? [] : !at.ss ? [at.ch, ...at.ch.subsections] : at.ch.subsections.length > 1 ? [at.ss] : [];   // la dernière sous-partie rend tout à son chapitre
   const keys = away.filter(p => p.docFile && p.docKey).flatMap(p => removedKeys(at.ch, p));
+  // Un chapitre s'en va, son texte reste dans « Mes textes » : de quoi le remettre au plan tel qu'il était (writerAddChapter)
+  if (at && !at.ss && !state.group && heldOf(id).some) {
+    const { off, gone } = state.writer;
+    const { tP, wP } = chapterStats(at.ch);
+    const typed = fromText(id);
+    gone[id] = [Math.round(tP), tenth(typed ? away.reduce((n, x) => n + (off[x.id] || 0), 0) : wP), at.i, typed ? 1 : 0];
+  }
   const out = Plan.remove(state.chapters, state.writer, id);
   if (keys.length) state.docIgnore = [...new Set([...state.docIgnore, ...keys])].slice(-300);
   return out;
@@ -5116,7 +5139,7 @@ function askTotal(chId = '') {
   const ch = chId ? findCh(chId) : null;
   _totalFor = ch ? ch.id : '';
   setText('totalTitle', ch ? typo(`Quelle longueur pour « ${trunc(ch.title, 60)} » ?`) : 'Quelle longueur en tout\u00A0?');
-  const pages = Math.round(ch ? chapterStats(ch).tP : totals().total);
+  const pages = ch ? Math.round(chapterStats(ch).tP) : noLength() ? 0 : Math.round(totals().total);      // une longueur que personne n'a choisie ne se propose pas
   _totalWas = { pages, shown: String(pages || '') };
   document.getElementById('totalInput').value = _totalWas.shown;
   document.getElementById('totalUnit').innerHTML = unitOptions('pages');
@@ -5143,7 +5166,7 @@ function saveTotal() {
   closeModal('totalModal');
   const ch = _totalFor ? findCh(_totalFor) : null;
   if (_totalFor && !ch) return;
-  if (total === Math.round(ch ? chapterStats(ch).tP : totals().total)) return;
+  if (total === Math.round(ch ? chapterStats(ch).tP : totals().total) && (ch || !noLength())) return;
   if (Plan.leavesIn(ch ? [ch] : state.chapters).every(l => l.told)) { toast('Tout est écrit : la longueur est celle de ces pages.'); return; }
   const snap = snapshotState();
   const shared = aimTotal(total, ch);
@@ -5657,7 +5680,7 @@ function openMethods(need, id) { if (requireReady()) methods.open(need, id); }
 ============================================================ */
 const due = createDue({
   state: () => state,
-  totals: () => ({ ...totals(), least: leastIn(state.chapters) }),
+  totals: () => (noLength() ? { ...totals(), total: 0, least: 0, open: true } : { ...totals(), least: leastIn(state.chapters) }),
   need: s => Groupe.teamForecast(s, totals(), todayKey()).need,
   words: () => W(),
   apply(fields, said) {
@@ -6086,7 +6109,8 @@ async function routeDocument(res, file, handle, extra) {
   else if (!m.clean) openDocxPreview(m);
   else if (await applyDocx(m, true) === 'same') {
     const side = tellAside();
-    toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». ${side || 'Rien de nouveau dans ce document.'}` : side ? `Relu. ${side}` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
+    const out = side || m.was ? '' : leftOut([m.key]);
+    toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». ${side || 'Rien de nouveau dans ce document.'}` : side ? `Relu. ${side}` : `Déjà à jour : rien de nouveau dans ce document.${out && ` ${out}`}`, 'success', { key: 'docx', ...(out ? { duration: 8000 } : {}) });
   }
 }
 
@@ -9062,6 +9086,18 @@ async function syncAll({ manual, only }) {
   syncOutcome(a, g, manual);
 }
 
+/** Ce que l'on a retiré du plan et que ces documents (keys : tous ceux que l'on suit) contiennent encore : ces pages manquent au total, on dit pourquoi. '' s'il n'y a rien, ou si cet appareil ne les a pas lus. */
+function leftOut(keys = [..._linked.map(l => l.key), ...linkEntries().map(([k]) => k)]) {
+  const titles = new Map();
+  for (const key of new Set(keys)) {
+    const out = new Set(state.docIgnore.filter(k => k.startsWith(`*${key}|`)).map(k => k.slice(k.lastIndexOf('|') + 1)));
+    for (const [t] of (_prints.get(key) || {}).names || []) if (out.has(normalizeTitle(t))) titles.set(normalizeTitle(t), t);
+  }
+  const all = [...titles.values()];
+  return !all.length ? '' : all.length > 2 ? `${all.length} parties retirées de votre plan n'y comptent pas.`
+    : `${all.map(t => `« ${trunc(t, 34)} »`).join(' et ')}, retirée${all.length > 1 ? 's' : ''} de votre plan, ne compte${all.length > 1 ? 'nt' : ''} pas.`;
+}
+
 /** Ce qu'un tour de synchro a donné : aperçu à ouvrir ou à signaler, message, état affiché sous le bouton. */
 function syncOutcome(a, g, manual) {
   const review = (g && g.review) || (a && a.review) || null;
@@ -9073,7 +9109,8 @@ function syncOutcome(a, g, manual) {
     else if (a && a.refused && !a.upToDate) toast('Autorisez la lecture du fichier : vos pages se mettront à jour.', 'warn');
     else if (a || g) {
       const side = tellAside();
-      toast(side ? `Relu. ${side}` : g && g.read ? 'Relu à l\'instant : pas de page de plus à compter.' : 'Déjà à jour : votre document n\'a pas changé.', 'success', { key: 'docx' });
+      const out = side ? '' : leftOut();
+      toast(side ? `Relu. ${side}` : `${g && g.read ? 'Relu à l\'instant : pas de page de plus à compter.' : 'Déjà à jour : votre document n\'a pas changé.'}${out && ` ${out}`}`, 'success', { key: 'docx', ...(out ? { duration: 8000 } : {}) });
     }
   }
   // Ce que ce tour a donné, pour l'état affiché sous le bouton (un tour qui n'a rien tenté ne dit rien)
@@ -9304,7 +9341,7 @@ function freshIds(p, more = false) {
   const out = { ...p, chapters: p.chapters.map(part) };
   if (isObj(p.writer)) {
     const moves = Array.isArray(p.writer.moves) ? p.writer.moves.map(m => (isObj(m) ? { ...m, id: renew(m.id), from: renew(m.from), ...(Array.isArray(m.but) ? { but: m.but.map(x => (isObj(x) ? { ...x, id: renew(x.id) } : x)) } : {}), ...(m.as ? { as: renew(m.as) } : {}), ...(m.to ? { to: renew(m.to) } : {}), ...(m.into ? { into: renew(m.into) } : {}) } : m)) : [];
-    out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off), twin: keys(p.writer.twin), moves };
+    out.writer = { ...p.writer, own: keys(p.writer.own), off: keys(p.writer.off), twin: keys(p.writer.twin), gone: keys(p.writer.gone), moves };
   }
   if (isObj(p.journal)) out.journal = Object.fromEntries(Object.entries(p.journal).map(([d, l]) => [d, Array.isArray(l) ? l.map(e => (isObj(e) && e.s ? { ...e, s: renew(e.s) } : e)) : l]));
   if (isObj(p.docFiles)) out.docFiles = Object.fromEntries(Object.entries(p.docFiles).map(([k, f]) => [k, isObj(f) && f.scope ? { ...f, scope: renew(f.scope) } : f]));
@@ -9615,7 +9652,7 @@ function initSortable() {
       onEnd(evt) {
         const ss = ((findCh(ch.id) || {}).subsections || [])[evt.oldIndex];
         if (evt.oldIndex === evt.newIndex || !ss) return;
-        planMoved(Plan.placeSub(state.chapters, ss.id, ch.id, evt.newIndex));
+        planMoved(Plan.placeSub(state.chapters, ss.id, ch.id, evt.newIndex, uid, id => heldOf(id).some));
         saveDebounced();
         dropped(evt.item);
       },
@@ -10468,16 +10505,22 @@ function writerAddChapter(title, id, first = false, auto = false, pages = 0) {
   if (!t) return null;
   const wanted = cleanId(id);
   const taken = wanted && (findCh(wanted) || state.chapters.some(c => c.subsections.some(x => x.id === wanted)));
+  const { gone, off, own } = state.writer;
+  const back = wanted && !taken ? gone[wanted] : null;                 // retiré du plan, il y revient : ses pages prévues, celles qu'on y avait notées, sa place
   const ch = {
     id: wanted && !taken ? wanted : uid(), title: t, expanded: true,
-    targetPages: pages > 0 ? Math.min(999, Math.round(pages)) : likelyPages(), writtenPages: 0, subsections: [],
+    targetPages: pages > 0 ? Math.min(999, Math.round(pages)) : back ? back[0] : likelyPages(), writtenPages: back ? back[1] : 0, subsections: [],
   };
+  if (back) {
+    if (back[3]) { own[ch.id] = true; off[ch.id] = back[1]; }
+    gone[ch.id] = 0;
+  }
   const open = noTotalYet();
   const goal = pages > 0 && !open ? Plan.totalOf(state.chapters) : 0;
   if (open && (auto || pages > 0)) for (const c of [ch, ...state.chapters]) c.autoT = true;
   if (auto) ch.auto = true;
   else for (const c of state.chapters) delete c.auto;        // le plan commence : celui d'avant en fait partie
-  if (first) state.chapters.unshift(ch); else state.chapters.push(ch);
+  state.chapters.splice(first ? 0 : back ? back[2] : state.chapters.length, 0, ch);
   if (goal > 0) {
     const aim = new Map(leavesOf(state.chapters).map(x => [x.id, x.targetPages || 0]));      // s'il s'ajoutait au reste
     const more = totals().total;

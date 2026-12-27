@@ -53,6 +53,7 @@ export function createPlanEdit(ctx) {
   let known = 0;            // le total d'après notre dernier geste : s'il est autre, c'est un autre appareil qui l'a changé
   let mine = new Set();     // les parties dont on vient de choisir les pages : garder le total ne les change qu'en dernier
   let offered = new Set();  // les chapitres tout juste ajoutés avec le nombre de pages proposé, sans y toucher
+  let shown = new Set();    // les chapitres repliés au tableau de bord que l'on a dépliés ici
   let sorts = [];
 
   const list = () => ctx.chapters();
@@ -311,7 +312,12 @@ export function createPlanEdit(ctx) {
       : `<div class="pe-row">${grip}<button type="button" class="pe-open" data-pe="open" aria-expanded="false"><span class="pe-t">${esc(r.title)}</span><span class="pe-p">${pgOf(r)}</span>${icon('chevron-down')}</button></div>`}</div>`;
   };
 
+  /** Replié au tableau de bord, un chapitre l'est ici aussi, jusqu'à ce qu'on le déplie ou qu'on touche à ce qu'il contient. */
+  const folded = c => c.expanded === false && c.subsections.length > 0 && !shown.has(c.id);
+  const inUse = c => c.subsections.some(s => s.id === on || (fresh && fresh.place === `after:${s.id}`)) || (!!fresh && fresh.place === `in:${c.id}`);
+
   function render() {
+    for (const c of list()) if (inUse(c)) shown.add(c.id);
     const rows = P.rows(list());
     const note = ctx.notice();
     $('peNote').innerHTML = note ? typo(esc(note)) : '';
@@ -321,7 +327,9 @@ export function createPlanEdit(ctx) {
     $('peList').innerHTML = paste ? pasteForm() : slot('first') + list().map(c => {
       const r = rows.find(x => x.id === c.id);
       const subs = c.subsections.map(s => `<li class="pe-sub" data-id="${s.id}">${row(rows.find(x => x.id === s.id))}</li>${slot(`after:${s.id}`)}`).join('') + slot(`in:${c.id}`);
-      return `<li class="pe-ch" data-id="${c.id}">${row(r)}<ol class="pe-subs" data-ch="${c.id}">${subs}</ol></li>${slot(`after:${c.id}`)}`;
+      const n = c.subsections.length;
+      const fold = `<li class="pe-fold"><button type="button" data-pe="unfold" aria-expanded="false">${n} sous-partie${n > 1 ? 's' : ''}${icon('chevron-down')}</button></li>`;
+      return `<li class="pe-ch" data-id="${c.id}">${row(r)}<ol class="pe-subs" data-ch="${c.id}">${folded(c) ? fold : subs}</ol></li>${slot(`after:${c.id}`)}`;
     }).join('') + slot('end');
     // Un formulaire est ouvert : ses boutons, et eux seuls
     for (const id of ['peUndo', 'peDone']) $(id).classList.toggle('hidden', busy());
@@ -400,10 +408,12 @@ export function createPlanEdit(ctx) {
   /** Range une partie dans un chapitre. S'il vient d'être ajouté pour cela, le nombre qu'on lui proposait laisse la place aux pages qui arrivent. */
   function carry(id, chId, index = Infinity) {
     const to = P.find(list(), chId).ch;
+    const last = !to.subsections.length || folded(to);                  // rien à l'écran pour choisir sa place : elle arrive à la fin
     const whole = !to.subsections.length;
+    shown.add(chId);                                                   // on voit où elle est arrivée
     move(id, () => {
       if (whole && offered.has(chId) && !(to.writtenPages > 0)) to.targetPages = 0;
-      return P.find(list(), id).ss ? P.placeSub(list(), id, chId, whole ? Infinity : index, ctx.uid) : P.toSub(list(), id, chId, ctx.uid);
+      return P.find(list(), id).ss ? P.placeSub(list(), id, chId, last ? Infinity : index, ctx.uid, ctx.keeps) : P.toSub(list(), id, chId, ctx.uid, ctx.keeps);
     });
   }
 
@@ -442,6 +452,7 @@ export function createPlanEdit(ctx) {
       if (on) show(at(on));
       refocus(`${at(id)} .pe-shut`, `${at(id)} .pe-open`);
     },
+    unfold: (b, id) => { keep(); shown.add(id); render(); refocus(`[data-ch="${id}"] .pe-open`); },
     less: b => stepBy(b.dataset.for, -1),
     more: b => stepBy(b.dataset.for, 1),
     up: () => { const id = on; keep(); move(id, () => P.nudge(list(), id, -1)); refocus('[data-pe="up"]:not(:disabled)', '[data-pe="down"]:not(:disabled)'); show(at(id)); },
@@ -640,6 +651,7 @@ export function createPlanEdit(ctx) {
     touched = false;
     mine = new Set();
     offered = new Set();
+    shown = new Set();
     past = shut === ctx.snapshot() ? past.map(({ snap, mine: m }) => ({ snap, mine: m })) : [];
     first = { total: sumOf(list()), load: ctx.load(sumOf(list())) };
     openModal('planModal');

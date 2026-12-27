@@ -141,12 +141,19 @@ const source = (ch, named = false) => ({ ...(ch.docFile ? { docFile: ch.docFile 
 
 /**
  * Un chapitre va recevoir des sous-parties venues d'ailleurs (more). S'il n'était pas découpé, ce qu'il contient déjà, pages écrites
- * et pages prévues, devient sa première sous-partie, sous un nom que l'on peut changer.
+ * et pages prévues, devient sa première sous-partie, sous un nom que l'on peut changer. S'il n'était que prévu, sans rien d'écrit
+ * (keeps : l'éditeur garde-t-il un texte à lui ?), ses pages prévues vont à celles qui arrivent : le total ne bouge pas.
  */
-function open(ch, newId, more) {
+function open(ch, newId, more, keeps) {
   if (ch.subsections.length) { settle(ch, more); return done(); }
   ch.expanded = true;
-  if (tenth(ch.writtenPages) < 0.1 && !planned(ch.targetPages) && !CHARGE.some(([k]) => speaks(ch, k))) return done();
+  const n = planned(ch.targetPages);
+  if (tenth(ch.writtenPages) < 0.1 && !CHARGE.some(([k]) => speaks(ch, k)) && !(n && (ch.docKey || keeps(ch.id)))) {
+    const has = more.map(x => planned(x.targetPages));
+    if (n) distribute(n, has.some(v => v > 0) ? has : has.map(() => 1)).forEach((v, i) => { more[i].targetPages = has[i] + v; });
+    ch.targetPages = 0;
+    return done();
+  }
   const first = { id: newId(), title: cleanTitle(`${ch.title}, début`), targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages) };
   Object.assign(first, source(ch, true));                              // c'est elle, maintenant, qui porte le texte du chapitre
   ch.subsections.push(first);
@@ -208,8 +215,8 @@ export function placeChapter(chapters, id, index) {
   return done();
 }
 
-/** Place une sous-partie dans un chapitre (le sien ou un autre), au rang voulu ; à la fin si l'on ne dit rien. */
-export function placeSub(chapters, id, chId, index = Infinity, newId = () => `${id}0`) {
+/** Place une sous-partie dans un chapitre (le sien ou un autre), au rang voulu ; à la fin si l'on ne dit rien. keeps : voir open. */
+export function placeSub(chapters, id, chId, index = Infinity, newId = () => `${id}0`, keeps = () => true) {
   const at = find(chapters, id);
   const to = find(chapters, chId);
   if (!at || !at.ss || !to || to.ss) return NO;
@@ -218,7 +225,7 @@ export function placeSub(chapters, id, chId, index = Infinity, newId = () => `${
   let born = done();
   if (to.ch !== from) {
     Object.assign(ss, charge(ss, from));
-    born = open(to.ch, newId, [ss]);
+    born = open(to.ch, newId, [ss], keeps);
     delete ss.autoT;
     close(from);
   }
@@ -255,7 +262,7 @@ export function toChapter(chapters, id) {
 }
 
 /** Un chapitre devient une sous-partie d'un autre (celui d'avant, sauf choix contraire). S'il était découpé, ses morceaux le suivent, à sa place. */
-export function toSub(chapters, id, into = '', newId = () => `${id}0`) {
+export function toSub(chapters, id, into = '', newId = () => `${id}0`, keeps = () => true) {
   const at = find(chapters, id);
   if (!at || at.ss) return NO;
   const to = into ? find(chapters, into) : chapters[at.i - 1] ? { ch: chapters[at.i - 1] } : null;
@@ -264,7 +271,7 @@ export function toSub(chapters, id, into = '', newId = () => `${id}0`) {
   const parts = ch.subsections.length ? ch.subsections.map(s => Object.assign(s, charge(s, ch)))
     : [{ id: ch.id, title: ch.title, targetPages: planned(ch.targetPages), writtenPages: tenth(ch.writtenPages), ...(ch.ex ? { ex: ch.ex } : {}), ...charge(ch), ...source(ch, true) }];
   for (const s of parts) delete s.autoT;
-  const born = open(to.ch, newId, parts);
+  const born = open(to.ch, newId, parts, keeps);
   to.ch.subsections.push(...parts);
   to.ch.expanded = true;
   // Le premier morceau emporte aussi ce que le chapitre disait avant son premier titre

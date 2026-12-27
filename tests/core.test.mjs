@@ -4933,6 +4933,17 @@ const planOf = () => [
   assert.deepEqual([P.totalOf(l), written(l)], [68, 12.5], 'déplacer ne change aucun total');
   P.placeSub(l, 's1', 'c2', Infinity, uid);      // un chapitre vide reçoit une sous-partie : rien d'autre à y ranger
   assert.equal(names(l), 'Introduction(Introduction, début,Débats) Cadre(Contexte) Méthode(Méthode, début) Conclusion');
+  // Rien d'écrit, et aucun texte dans l'éditeur (keeps) : pas de « début » à découvrir, ses pages prévues vont à celles qui arrivent
+  l = planOf();
+  const bare = P.placeSub(l, 's1', 'c3', Infinity, uid, () => false);
+  assert.deepEqual([names(l), bare.pass, P.find(l, 'c3').ch.subsections.map(x => [x.targetPages, x.writtenPages])], ['Introduction Cadre(Débats) Méthode(Contexte) Conclusion', [], [[30, 3]]]);
+  assert.deepEqual([P.totalOf(l), written(l)], [68, 12.5]);
+  l = planOf();
+  P.toSub(l, 'c2', 'c3', uid, () => false);
+  assert.equal(names(l), 'Introduction Méthode(Contexte,Débats) Conclusion');
+  assert.deepEqual([P.totalOf(l), written(l), P.find(l, 'c3').ch.subsections.every(x => x.targetPages > 0)], [68, 12.5, true], 'partagées à la mesure de chacune');
+  l = planOf();
+  assert.equal(P.placeSub(l, 's2', 'c1', Infinity, uid, () => false).pass.length, 1, 'des pages déjà écrites gardent leur propre ligne');
   // Un cran à la fois, dans son chapitre
   l = planOf();
   assert.ok(P.nudge(l, 's1', 1).ok);
