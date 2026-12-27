@@ -204,6 +204,8 @@ export function createFrame(box, range) {
     f.x = e.clientX; f.y = e.clientY;
     if (fingers.size === 2 && pinch) { const d = apart(); zoom(k * d / pinch); pinch = d; }
   });
+  // Le doigt cadre, il ne fait rien défiler : sinon le navigateur croit à un élan, et l'appui qui suit (« Enregistrer ») se perd
+  box.addEventListener('touchstart', e => { if (photo) e.preventDefault(); }, { passive: false });
   const lift = e => { fingers.delete(e.pointerId); pinch = 0; };
   for (const n of ['pointerup', 'pointercancel', 'lostpointercapture']) box.addEventListener(n, lift);
   box.addEventListener('wheel', e => { if (photo) { e.preventDefault(); zoom(k * (e.deltaY < 0 ? 1.08 : 1 / 1.08)); } }, { passive: false });
