@@ -9376,7 +9376,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await rdOpen(page, 'ai');
     let [title, , text, acts, foot] = await rdSays(page);
     assert.equal(title, 'Détecteur d\'IA');
-    assert.match(text, /rien n'est envoyé.*Il repère 60 passages d'IA sur 100, et se trompe sur 2 passages écrits par une personne sur 1 000\. Ce n'est jamais une preuve\./);
+    assert.match(text, /rien n'est envoyé.*Il repère 75 passages d'IA sur 100\. Il se trompe aussi sur 13 passages sur 1 000 écrits par une personne : un long travail sur quatre en a au moins un\. Ce n'est jamais une preuve\./);
     assert.equal(acts, 'Télécharger (55 Mo) | Ce qu\'il vaut');
     assert.match(foot, /Une seule fois/);
     await still(page, 'detecteur-1-premiere-fois.png');
@@ -9387,7 +9387,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     // Télécharger, lire : trois passages, un seul ressemble à un texte d'IA
     await rdDo(page, 'airun');
     await aiWait(page, /Téléchargement : \d+ Mo sur 55|ouvre|Lecture/);
-    await aiWait(page, /ressemble/);
+    // Arrêté en route, il ne parle que de ce qu'il a lu ; « Continuer » reprend là
+    await aiWait(page, /^Lecture : 1 passage/);
+    await rdDo(page, 'aistop');
+    await until(async () => /^(?:Rien de repéré pour l'instant : 1 passage lu sur [23]|Rien de repéré pour l'instant : 2 passages lus sur 3|1 passage sur 2 lus ressemble fort à un texte d'IA)$/.test((await rdSays(page))[0]), 'le titre dit ce qui est lu');
+    assert.match((await rdSays(page))[3], /Continuer/);
+    await rdDo(page, 'airun');
+    await aiWait(page, /^1 passage sur [23] ressemble/);
     [title, , text, acts] = await rdSays(page);
     assert.match(title, /^1 passage sur [23] ressemble fort à un texte d'IA$/);
     assert.match(text, /Ce n'est pas une preuve/);
@@ -9531,6 +9537,29 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('.toast:has-text("Les lignes sont recollées") button:has-text("Annuler")');
     await aiWait(page, /^Ce texte est coupé à chaque ligne\.$/);
     assert.equal((await paras()).length, lines.length, 'un seul geste l\'annule');
+    // Une phrase tapée depuis : « Annuler » ne l'emporte pas, il dit comment faire ; la flèche rend les lignes
+    await rdDo(page, 'aijoin');
+    await until(async () => (await paras()).length === whole.length, 'recollé');
+    await page.click('#wrEditor .wr-text p');
+    await page.keyboard.press('End');
+    await page.keyboard.insertText(' Une phrase à moi.');
+    await page.click('.toast:has-text("Les lignes sont recollées") button:has-text("Annuler")');
+    await until(async () => (await toasts(page)).some(t => /Le texte a changé depuis\. Annulez avec la flèche\./.test(t)), 'il dit que le texte a changé');
+    assert.deepEqual([(await paras()).length, (await paras()).join(' ').includes('Une phrase à moi.')], [whole.length, true], 'rien ne se perd');
+    for (let n = 0; n < 6 && (await paras()).length !== lines.length; n++) await page.click('#wrHist [data-tool="undo"]');
+    assert.equal((await paras()).length, lines.length, 'la flèche rend les lignes');
+    // Un chapitre de PDF dont une ligne sur deux finit une phrase : il ne dit pas « rien de repéré » du peu qui s'y lirait
+    const { LONG, REFERENCED, ROUGH } = await import('./detecteur.textes.mjs');
+    const halves = [LONG, REFERENCED, ROUGH].flatMap(T => T.slice(1)).flatMap(b => b.text.replace(/\ufffc/g, '').split(/(?<=[.!?…])\s+/)).map(s => s.split(/\s+/)).filter(w => w.length > 23 && w.length < 34).flatMap(w => [w.slice(0, w.length >> 1).join(' '), w.slice(w.length >> 1).join(' ')]);
+    const pdf = await rdPage('u_detect6', { doc: { type: 'doc', content: halves.map(t => cP(t)) }, viewport: { width: 360, height: 640 }, touch: true });
+    await rdOpen(pdf.page, 'ai');
+    await rdDo(pdf.page, 'airun');
+    await aiWait(pdf.page, /^Ce texte est coupé à chaque ligne\.$/);
+    assert.match((await rdSays(pdf.page))[3], /^Recoller les lignes \|/);
+    assert.ok(await pdf.page.evaluate(() => { const el = document.getElementById('wrRd'); const r = el.getBoundingClientRect(); return document.documentElement.scrollWidth <= innerWidth && el.scrollWidth <= el.clientWidth && r.bottom <= innerHeight + 1 && r.top > 0; }), 'rien ne dépasse à 360 × 640');
+    await still(pdf.page, 'detecteur-6-chapitre-pdf.png');
+    assert.deepEqual(pdf.page._errors, []);
+    await pdf.ctx.close();
     // Un résumé : il ne le lit pas, et le dit
     await rdDo(page, 'close');
     await edChapter(page, 'Les sources');

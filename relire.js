@@ -19,7 +19,7 @@
      jdb_read_net_{uid}    ce qui a déjà été cherché, et la référence de ce qui a été retrouvé (plagiat.js) ; jamais le texte
 ============================================================ */
 import { closeHistory, Decoration, DecorationSet, Plugin, PluginKey, TextSelection, undo } from './vendor/prosemirror/pm.js';
-import { blocksFrom, blocksOf, countOf, cutLines, isFrench, mutedKeys, remarksOf, seam } from './relecture.js';
+import { blocksFrom, blocksOf, countOf, cutLines, isFrench, lexicon, mutedKeys, remarksOf, seam } from './relecture.js';
 import { typo } from './humour.js';
 import { countWords } from './outline.js';
 
@@ -555,7 +555,7 @@ export function createReader(env) {
     if (!A) {
       const { createDetector } = await import('./detecteur-ecran.js');
       A = A || createDetector({
-        uid, esc, say, button, get, set, tale, blocks: read, rest: () => rest || [], mine: () => new Set(memory.own), join: true,
+        uid, esc, say, button, get, set, tale, blocks: read, rest: () => rest || [], mine: () => new Set(memory.own),
         free: () => !env.locked(), shown: () => at === 'ai' || (at === 'list' && of === 'ai'),
         changed(told) {
           if (at === 'ai' || at === 'aidoc') paint(); else if (at === 'list' && of === 'ai') again(); else if (!at) listen();
@@ -675,16 +675,21 @@ export function createReader(env) {
       if (env.locked()) { toast(LOCKED, 'warn'); return; }
       const view = env.view();
       const all = read();
+      const words = lexicon(all);
       const tr = closeHistory(view.state.tr);
       for (const [a, b] of cutLines(all).reverse()) for (let k = b; k > a; k--) {
-        const [end, head, glue] = seam(all[k - 1].text, all[k].text);
+        const [end, head, glue] = seam(all[k - 1].text, all[k].text, words);
         const at = all[k].pos - 1;
         tr.join(all[k].pos);
         if (glue) tr.insertText(glue, at - end, at + head); else tr.delete(at - end, at + head);
       }
       view.dispatch(tr);
+      const { doc } = view.state;
       A.ask();
-      toast('Les lignes sont recollées.', 'success', { key: 'wr-rd', action: { label: 'Annuler', fn: () => { const v = env.view(); if (undo(v.state, v.dispatch)) again(); } } });
+      toast('Les lignes sont recollées.', 'success', { key: 'wr-rd', action: { label: 'Annuler', fn: () => {
+        const v = env.view();
+        if (v !== view || v.state.doc !== doc) toast('Le texte a changé depuis. Annulez avec la flèche.', 'warn', { key: 'wr-rd' }); else if (undo(v.state, v.dispatch)) again();
+      } } });
     },
     aisee: () => begin('ai'),
     aiworth: () => go('aiworth'),

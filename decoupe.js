@@ -177,20 +177,28 @@ function unitOf(raw, block) {
   return { block, raw, holes, a, b: raw.trimEnd().length, text, words: wordsIn(text), head: false };
 }
 const part = (u, a, b) => { const text = readable(u.raw, a, b, u.holes); return { ...u, a, b, text, words: wordsIn(text), head: a === u.a && u.head }; };
+/** Entre deux mots, hors des trous, dans l'ordre. */
+function* gapsOf(u) {
+  const gap = /\s+/g;
+  gap.lastIndex = u.a;
+  for (let m = gap.exec(u.raw); m; m = gap.exec(u.raw)) { const [x, y] = [m.index, m.index + m[0].length]; if (y < u.b && !u.holes.some(([a, b]) => a < x && y < b)) yield [x, y]; }
+}
 /** Coupe un paragraphe entre deux phrases, au plus près de `want` mots, chaque bout ayant de `min` à `max` mots pour le premier. Sans phrase : entre deux mots. */
 function split(u, want, min, max) {
-  let stops = stopsOf(u.raw, u.holes).filter(([x]) => x > u.a && x < u.b);
-  const pick = () => {
+  const pick = stops => {
     let best = null;
     for (const [x, y] of stops) {
+      if (x <= u.a) continue;
+      if (x >= u.b) break;
       const n = wordsIn(readable(u.raw, u.a, x, u.holes));
+      if (n > max + 20) break;                                     // plus loin, il y en a encore plus : un paragraphe de cent pages ne se relit pas en entier à chaque coupe
       if (n < min || n > max || n >= u.words) continue;
       if (!best || Math.abs(n - want) < Math.abs(best.n - want)) best = { x, y, n };
     }
     return best;
   };
-  let best = pick();
-  if (!best) { stops = [...u.raw.matchAll(/\s+/g)].map(m => [m.index, m.index + m[0].length]).filter(([x, y]) => x > u.a && y < u.b && !u.holes.some(([a, b]) => a < x && y < b)); best = pick(); }
+  u.stops = u.stops || stopsOf(u.raw, u.holes);
+  const best = pick(u.stops) || pick(gapsOf(u));
   return best ? [part(u, u.a, best.x), part(u, best.y, u.b)] : null;
 }
 const sum = units => units.reduce((n, u) => n + u.words, 0);

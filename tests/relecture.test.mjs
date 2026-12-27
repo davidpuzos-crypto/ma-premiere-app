@@ -213,8 +213,11 @@ const E = await import('../emprunts.js');
 {
   const names = d => R.blocksOf(d).map(b => [b.text.slice(0, 6), Boolean(b.brief)]);
   assert.deepEqual(names(doc(h('Résumé'), p('Ici, un.'), h('Mots clés', 2), p('Là, deux.'), h('Introduction'), p('Puis, trois.'))), [['Résumé', true], ['Ici, u', true], ['Mots c', true], ['Là, de', true], ['Introd', false], ['Puis, ', false]]);
-  for (const title of ['Abstract', 'Résumé de la thèse', 'Résumé en français', 'RÉSUMÉ', 'Résumé / Abstract', 'Summary']) assert.ok(names(doc(h(title), p('Un mot.')))[1][1], title);
-  for (const title of ['Résumé des résultats', 'En résumé', 'Résumer un texte', 'Les abstracts', 'Le roman et son résumé']) assert.ok(!names(doc(h(title), p('Un mot.')))[1][1], title);
+  // Il finit au titre suivant, même d'un rang plus bas : un « Résumé » mieux classé que les chapitres, dans un PDF, ne les emporte pas. Et il ne dure pas
+  assert.deepEqual(names(doc(h('Résumé'), p('Ici, un.'), h('Partie 1', 2), p('Là, deux.'), h('Méthode', 2), p('Puis, trois.'))).map(x => x[1]), [true, true, false, false, false, false]);
+  assert.deepEqual(names(doc(h('Résumé'), p(), p('mot '.repeat(500)), p('mot '.repeat(400)), p('Encore un.'))).map(x => x[1]), [true, true, true, true, false]);
+  for (const title of ['Abstract', 'Résumé de la thèse', 'Résumé en français', 'RÉSUMÉ', 'Résumé / Abstract', 'Summary', 'Résumés', 'Résumé de ma thèse', 'Résumé de mon mémoire', 'Résumé du rapport de stage', 'Résumé (250 mots)', 'Résumé substantiel en français', 'Executive summary', 'Abstract (English)', 'Résumé et mots-clés']) assert.ok(names(doc(h(title), p('Un mot.')))[1][1], title);
+  for (const title of ['Résumé des résultats', 'En résumé', 'Résumer un texte', 'Les abstracts', 'Le roman et son résumé', 'Résumé du chapitre', 'Résumé de l\'intrigue', 'Synthèse', 'Abstraction', 'Summary of findings']) assert.ok(!names(doc(h(title), p('Un mot.')))[1][1], title);
   assert.deepEqual(R.blocksFrom([{ text: 'Abstract', kind: 'h', level: 1 }, { text: 'One.', kind: 'p' }, { text: 'Méthode', kind: 'h', level: 1 }, { text: 'Deux.', kind: 'p' }]).map(b => Boolean(b.brief)), [true, true, false, false]);
   // Ce que dit une note se lit à sa place : l'extrait suivi d'une note qui le source n'est pas à signaler
   const [b] = R.blocksOf(doc(p('Il pleut', note('Vasseur, 2011, p. 12.'), ' depuis hier.')));
@@ -233,6 +236,12 @@ const E = await import('../emprunts.js');
   // Un numéro de page au milieu reste seul ; un titre, une liste, un cadre voisin ne se recollent pas
   const [half, rest] = [rows(ONE, 70).slice(0, 2), rows(ONE, 70).slice(2)];
   assert.deepEqual(R.cutLines(lay([...half, '12', ...rest, ...rows(TWO, 70)])).some(([from, to]) => from <= 2 && to >= 2), false);
+  // Un en-tête de page revient, aux chiffres près : il reste seul. Une note de bas de page, un point de liste, une sous-partie aussi
+  const THREE = 'Personne ne sait qui tenait la plume. L\'écriture change deux fois, au printemps puis à la Toussaint, et les colonnes du prix disparaissent la seconde fois, comme si l\'on avait cessé d\'y croire.';
+  assert.deepEqual(back(lay([ONE, TWO, THREE].flatMap((s, k) => [`${k + 11} Les registres d'une paroisse`, ...rows(s, 70)]))), [ONE, TWO, THREE]);
+  for (const one of ['29 Barthes le dit déjà, et bien d\'autres que lui avant cette date-là', 'a. le premier point de cette liste, qui prend toute la ligne à lui', '1.2 La méthode suivie pour lire ces registres, année après année', '➢ un point de liste venu de Word, qui prend toute la ligne à lui']) {
+    assert.ok(!back(lay([...rows(ONE, 70).slice(0, -1), 'devant les voisins venus se chauffer avec', one, ...rows(TWO, 70)])).some(s => s.includes(one) && !s.startsWith(one)), one);
+  }
   // Un texte ordinaire, une liste, des vers : rien
   assert.deepEqual(R.cutLines(lay([ONE, TWO, ONE, TWO, ONE, TWO, ONE])), []);
   assert.deepEqual(R.cutLines(lay(['du pain', 'du sel', 'de la farine', 'des grains', 'un peu de lait', 'des noix', 'une chandelle'])), []);
@@ -246,7 +255,11 @@ const E = await import('../emprunts.js');
   assert.equal(glued('il viendra peut-', 'être demain'), 'il viendra peut-être demain');
   assert.equal(glued('elle s\'en va, dit-', 'elle enfin'), 'elle s\'en va, dit-elle enfin');
   assert.equal(glued('cette ligne ', ' continue'), 'cette ligne continue');
-  assert.equal(glued('le fonds Saint-', 'Aubin'), 'le fonds Saint- Aubin');
+  for (const s of ['le fonds Saint-|Aubin', 'le Royaume-|Uni', 'de 1914-|1918', 'c\'est-à-|dire', 'vis-à-|vis', 'bien au-|delà', 'les ci-|dessous nommés', 'un ci-|joint', 'son bien-|être', 'là-|bas', 'quatre-vingt-|dix', 'le centre-|ville', 'moi-|même']) assert.equal(glued(...s.split('|')), s.replace('|', ''), s);
+  for (const s of ['la moi-|tié', 'les ci-|toyens', 'individuel-|les', 'la va-|leur', 'ce-|lui', 'soi-|gner', 'il est-|imé', 'la ci-|té']) assert.equal(glued(...s.split('|')), s.replace('-|', ''), s);
+  // Le texte écrit ce mot ailleurs : il tranche
+  const words = R.lexicon(lay(['Une étude socio-économique.', 'Le bienfait et la ville-monde.']));
+  assert.deepEqual([R.seam('la socio-', 'économique', words), R.seam('un bien-', 'fait', words), R.seam('la ville-', 'monde', words), R.seam('la ville-', 'monde')].map(x => x[0]), [0, 1, 0, 1]);
 }
 
 // ── Un document à comparer ───────────────────────────────────────

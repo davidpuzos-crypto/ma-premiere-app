@@ -38,8 +38,17 @@ const isBreak = n => n.type.name === 'hard_break';
 /** Sous un tel titre, des références ou une table : pas des phrases. */
 const LISTS = /^((biblio|webo|sito|filmo)graph|(references|sources)$|references |sources (et references|primaires|secondaires|imprimees|manuscrites)|sommaire|table (des|of)|liste des|index)/;
 
-/** Un résumé : le détecteur d'IA s'y trompe bien plus qu'ailleurs, et ne le lit pas. */
-const BRIEF = /^(?:resume|abstract|summary)(?: (?:et|de la these|du memoire|du projet|en francais|en anglais|francais|anglais|general|long|court|abstract|summary|resume|mots cles))*$/;
+/** Un résumé : le détecteur d'IA s'y trompe bien plus qu'ailleurs, et ne le lit pas. « Résumé des résultats », « En résumé » n'en sont pas un. */
+const BRIEF = /^(?:executive summary|(?:mon |le |english |extended )?(?:resumes?|abstracts?|summary)(?: (?:et|and|in|en|de|du|des|la|le|l|ma|mon|cette|ce|these|memoire|rapport|stage|projet|article|etude|recherche|francais|anglais|english|general|long|court|etendu|substantiel|executif|analytique|vulgarise|abstracts?|summary|resumes?|mots?|cles?|keywords?|key|words|signes|caracteres|\d+))*)$/;
+const WITHIN = /^(?:contexte|objectifs?|buts?|(?:materiels?|patients?)(?: et methodes?)?|methodes?|resultats?|discussion|conclusions?|mots cles|keywords|background|aims?|objectives?|methods?|results)$/;     // ses petits titres à lui
+const BRIEFLY = 850;             // mots : après, ce n'est plus un résumé, c'est que le titre suivant n'a pas été vu
+/** Où l'on est dans un résumé : de son titre au titre suivant, même d'un rang plus bas (dans un PDF, un « Résumé » mieux classé que les chapitres les emporterait tous). */
+function briefs(title) {
+  let [left, rank] = [0, 0];
+  const opens = (own, level = 0) => { if (own && !(left > 0 && level > rank && WITHIN.test(own))) [left, rank] = BRIEF.test(own) ? [BRIEFLY, level] : [0, 0]; };
+  opens(title);
+  return { opens, holds: text => { const on = left > 0; left -= countOf(text); return on; } };
+}
 /** Ses notes et ses citations : [[place, longueur, ce qu'on y lit]]. */
 const notesIn = node => { const out = []; node.forEach((n, at) => { if (/^(?:footnote|citation)$/.test(n.type.name)) out.push([at, n.nodeSize, n.textContent]); }); return out; };
 
@@ -57,7 +66,7 @@ export function blocksOf(doc, title = '') {
   const top = normalizeTitle(title);
   let skip = LISTS.test(top) ? -1 : 0;           // le niveau du titre qui ouvre une bibliographie : elle va jusqu'au suivant de ce niveau
   let open = OPEN.test(top);
-  let brief = BRIEF.test(top) ? -1 : 0;          // … et celui qui ouvre un résumé
+  const brief = briefs(top);
   doc.descendants((node, pos, parent) => {
     const { name } = node.type;
     if (name === 'table' || name === 'figure') { out.push({ pos, text: '', kind: '', open }); return false; }
@@ -66,11 +75,11 @@ export function blocksOf(doc, title = '') {
     if (name === 'heading') {
       const own = normalizeTitle(text);
       if (skip >= 0 && (!skip || node.attrs.level <= skip)) skip = LISTS.test(own) ? node.attrs.level : 0;
-      if (brief >= 0 && (!brief || node.attrs.level <= brief)) brief = BRIEF.test(own) ? node.attrs.level : 0;
+      brief.opens(own, node.attrs.level);
       open = OPEN.test(top) || OPEN.test(own);
     }
     const notes = notesIn(node);
-    out.push({ pos, text, kind: name === 'heading' ? 'h' : skip || node.attrs.bib ? '' : parent.type.name === 'blockquote' ? 'q' : 'p', open, ...(brief ? { brief: true } : {}), ...(notes.length ? { notes } : {}) });
+    out.push({ pos, text, kind: name === 'heading' ? 'h' : skip || node.attrs.bib ? '' : parent.type.name === 'blockquote' ? 'q' : 'p', open, ...(brief.holds(name === 'heading' ? '' : text) ? { brief: true } : {}), ...(notes.length ? { notes } : {}) });
     return false;
   });
   return out;
@@ -79,7 +88,8 @@ export function blocksOf(doc, title = '') {
 /* Un texte copié d'un PDF arrive coupé à chaque ligne : une ligne, un paragraphe. */
 const STOPS = /[.!?…:;]["»”’)\]\s\ufffc]*$/;
 const LOWER = /^\s*["«“'(\[]?\s*\p{Ll}/u;
-const LISTED = /^\s*(?:[•·▪●○◦*+–—-]\s|\(?\d{1,3}[.)]\s|\(?[a-z]\)\s)/;
+/** Le début d'un point de liste, d'une sous-partie (« 1.2 Méthode »), d'une note de bas de page (« 29 Barthes ») : la ligne d'avant s'arrête là. */
+const LISTED = /^\s*(?:[•·▪●○◦*+–—-]\s|[\uE000-\uF8FF➢➤►▶✓✔❖◆◇■□→⇒‣⁃]|\(?\d{1,3}[.)]\s|\d{1,2}(?:\.\d{1,2})+\.?\s+[\p{Lu}«]|\d{1,3}\s+(?:\p{Lu}|«|https?:|www\.)|\(?[a-z]\)\s|(?:[a-h]|[ivx]{1,4})\.\s+(?!\d))/u;
 /** Ces deux paragraphes se touchent-ils, dans le même cadre ? Deux puces d'une liste, non. */
 const touching = (a, b) => a.pos >= 0 && a.pos + a.text.length + 2 === b.pos;
 /**
@@ -88,8 +98,12 @@ const touching = (a, b) => a.pos >= 0 && a.pos + a.text.length + 2 === b.pos;
  */
 export function cutLines(blocks) {
   const size = b => b.text.trim().length;
-  const line = b => b.kind === 'p' && size(b) > 0 && !/^\W*\d{1,4}\W*$/.test(b.text);          // un numéro de page reste seul
-  const goes = i => line(blocks[i]) && line(blocks[i + 1]) && touching(blocks[i], blocks[i + 1]) && !LISTED.test(blocks[i + 1].text);
+  // Un numéro de page reste seul. Un en-tête aussi : il revient de page en page, aux chiffres près
+  const same = blocks.map(b => (b.kind === 'p' && size(b) > 8 && /\p{L}{3}/u.test(b.text) ? low(b.text.trim()).replace(/\d+/g, '#') : ''));
+  const times = new Map();
+  for (const s of same) if (s) times.set(s, (times.get(s) || 0) + 1);
+  const line = blocks.map((b, i) => b.kind === 'p' && size(b) > 0 && !/^\W*\d{1,4}\W*$/.test(b.text) && !(times.get(same[i]) > 2));
+  const goes = i => line[i] && line[i + 1] && touching(blocks[i], blocks[i + 1]) && !LISTED.test(blocks[i + 1].text);
   const cut = [];
   for (let i = 0; i + 1 < blocks.length; i++) if (goes(i) && !STOPS.test(blocks[i].text) && LOWER.test(blocks[i + 1].text)) cut.push(size(blocks[i]));
   const wide = cut.sort((a, b) => a - b)[cut.length >> 1] || 0;
@@ -108,26 +122,38 @@ export function cutLines(blocks) {
   }
   return out;
 }
-const HYPHENED = /(?:^|[^\p{L}-])(?:peut|est|dit|fait|celui|celle|ceux|celles|lui|elle|elles|eux|nous|vous|moi|toi|soi|là|ci|vis|quatre|vingt|soixante|quelques|rendez|savoir|demi|avant|après|arrière|sous|non|ex)-$/iu;
-const INVERTED = /^(?:il|elle|on|ils|elles|je|tu|nous|vous|ce|t|là|ci|même|mêmes|y|en|moi|toi|le|la|les|lui|leur)(?!\p{L})/u;
-/** Entre deux lignes recollées : ce qui s'ôte à la fin de l'une, au début de l'autre, et ce qui se met à la place. Un mot coupé perd son trait d'union. */
-export function seam(a, b) {
+/* Un trait d'union au bout d'une ligne : celui d'un mot composé (« au-delà ») reste, celui d'un mot coupé (« conver-sation ») s'en va. « moi-tié »,
+   « ci-toyen », « individuel-les » sont des mots coupés : on ne garde le trait que devant ou derrière ce qui ne finit ou ne commence aucun mot. */
+const HYPHENED = /^(?:là|quatre|vingt|soixante|quelques|rendez|savoir|demi|semi|quasi|avant|après|arrière|non|centre|mots?|chefs?|grands?|petits?|compte|pseudo)-|^sous-(?!cri|tract|traire)|^ci-(?=après|joint|contre|inclus|gît)|^mi-(?=chemin|temps|parcours)|^socio-(?=[aeéiou])|^faits?-divers|-à-|^week-end/u;
+const INVERTED = /^(?:il|elle|on|ils|elles|je|tu|nous|vous|ce|t|là|ci|même|mêmes|y|en|être|delà|dessus|dessous|dedans|dehors|devant|derrière)(?![\p{L}\p{N}])/u;
+/** Tous les mots d'un texte, en minuscules : pour savoir s'il écrit ailleurs « bien-être » ou « bienêtre ». */
+export const lexicon = blocks => new Set(blocks.flatMap(b => low(b.text).replace(/\u2010/g, '-').match(WORD) || []));
+/** Entre deux lignes recollées : ce qui s'ôte à la fin de l'une, au début de l'autre, et ce qui se met à la place. words : lexicon() du texte. */
+export function seam(a, b, words = new Set()) {
   const [end] = /\s*$/.exec(a);
   const [head] = /^\s*/.exec(b);
-  const one = a.slice(0, a.length - end.length);
+  const one = low(a.slice(0, a.length - end.length)).replace(/\u2010/g, '-');
   const two = b.slice(head.length);
-  if (!/\p{L}[-\u2010\u00ad]$/u.test(one) || !/^\p{Ll}/u.test(two)) return [end.length, head.length, ' '];
-  return [end.length + (/\u00ad$/.test(one) || !(HYPHENED.test(one.replace(/\u2010$/, '-')) || INVERTED.test(two)) ? 1 : 0), head.length, ''];
+  if (!/[\p{L}\p{N}][-\u00ad]$/u.test(one) || !/^[\p{L}\p{N}]/u.test(two)) return [end.length, head.length, ' '];
+  const [whole, cut] = [[end.length, head.length, ''], [end.length + 1, head.length, '']];
+  if (/\u00ad$/.test(one)) return cut;
+  if (!/^\p{Ll}/u.test(two) || /\p{N}-$/u.test(one)) return whole;                           // « Saint-Aubin », « 1914-1918 »
+  const [first] = /[\p{L}\p{N}-]+$/u.exec(one);
+  const [next] = /^[\p{L}\p{N}]+(?:-[\p{L}\p{N}]+)*/u.exec(low(two));
+  if (words.has(first + next)) return whole;
+  if (words.has(first.slice(0, -1) + next)) return cut;
+  return /-.*-$/.test(first) || HYPHENED.test(first + next) || INVERTED.test(next) ? whole : cut;
 }
 
 /** Un document qui n'est pas dans l'éditeur, [{ text, kind, level }], dans la même forme : ses bibliographies ne se relisent pas non plus. */
 export function blocksFrom(items) {
-  let [skip, brief] = [0, 0];
+  let skip = 0;
+  const brief = briefs('');
   return items.map(({ text, kind, level = 1 }) => {
     const own = kind === 'h' ? normalizeTitle(text) : '';
     if (kind === 'h' && (!skip || level <= skip)) skip = LISTS.test(own) ? level : 0;
-    if (kind === 'h' && (!brief || level <= brief)) brief = BRIEF.test(own) ? level : 0;
-    return { pos: -1, text, kind: kind !== 'h' && skip ? '' : kind, open: false, ...(brief ? { brief: true } : {}) };
+    brief.opens(own, level);
+    return { pos: -1, text, kind: kind !== 'h' && skip ? '' : kind, open: false, ...(brief.holds(kind === 'h' ? '' : text) ? { brief: true } : {}) };
   });
 }
 

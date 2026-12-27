@@ -20,14 +20,15 @@ async function sameAs(bytes, sha256) {
   const print = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return Array.from(print, b => (b < 16 ? '0' : '') + b.toString(16)).join('') === sha256;
 }
-/** Un fichier : la copie gardée, sinon le réseau, avec l'avancement. Une copie abîmée est redemandée. */
-async function take(box, base, file, step) {
+/** Un fichier : la copie gardée, sinon le réseau, avec l'avancement. Une copie abîmée est redemandée (again : elle se télécharge donc). */
+async function take(box, base, file, step, again) {
   const url = new URL(file.path, base).href;
   const key = `${url}?${file.sha256.slice(0, 16)}`;
   const kept = await box.match(key);
   if (kept) {
     const bytes = new Uint8Array(await kept.arrayBuffer());
     if (bytes.length === file.bytes && await sameAs(bytes, file.sha256)) { step(file.bytes); return bytes; }
+    again();
     await box.delete(key);
   }
   let bytes = null;
@@ -72,7 +73,7 @@ async function open({ base, box: name, files, tokens: max, light }) {
   let told = 0;
   const step = n => { done += n; if (done - told > 250000 || done === total) { told = done; say('step', { done, total, fetched: missing > 0 }); } };
   const parts = {};
-  for (const f of files) (parts[f.role] = parts[f.role] || []).push(await take(box, base, f, step));
+  for (const f of files) (parts[f.role] = parts[f.role] || []).push(await take(box, base, f, step, () => { missing += f.bytes; }));
   tokens = openTokens(new TextDecoder().decode(parts.words[0]));
   // le moteur de calcul : un seul fichier de code, lu dans la copie gardée (sans réseau, il n'est nulle part ailleurs)
   const code = URL.createObjectURL(new Blob([parts.code[0]], { type: 'text/javascript' }));
