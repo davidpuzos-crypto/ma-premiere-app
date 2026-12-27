@@ -18083,6 +18083,58 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Coller de nouveau son plan : il prend la place du premier, le total choisi ne bouge pas tant que rien n\'est écrit, « Annuler » remet tout', async () => {
+    const uid = 'u_pe_recolle';
+    // Le premier collage avait mis tout le plan sur une ligne : un seul chapitre, de 25 pages
+    const doc = peDoc({ activity: {}, chapters: [{ id: 'c1', title: 'Intro / I Présentation de l\'entreprise / II Mes missions / III Analyse / Conclusion / Annexes', expanded: true, targetPages: 25, writtenPages: 0, subsections: [] }] });
+    const { ctx, page, plain, last, open, pe, add, done } = await peOpen(uid, { doc });
+    const lines = ['Intro', 'I Présentation de l\'entreprise', 'II Mes missions', 'III Analyse', 'Conclusion', 'Annexes'];
+    const names = d => d.chapters.map(c => c.title);
+    // 1. L'aperçu le dit avant : le même plan, mieux rangé, et toujours 25 pages (143 auparavant)
+    await open();
+    await pe('paste');
+    assert.match(await plain('#peForm .pe-d'), /^Il s'ajoute au vôtre\./);
+    await page.fill('#pePaste', lines.join('\n'));
+    assert.match(await plain('#peForm .pe-d'), /^Il prend la place du vôtre : tous vos titres y sont\. Une ligne/);
+    assert.deepEqual([await plain('#peCount'), await plain('#pePut'), await plain('#peSum')], ['6 chapitres en tout.', 'Remplacer', '25 pages prévues en tout']);
+    await add();
+    let d = await last();
+    assert.deepEqual([names(d), target(d)], [lines, 25]);
+    // 2. Fermée aussitôt, la fenêtre laisse de quoi revenir en arrière
+    await done();
+    await toastSeen(page, /^Le plan collé a pris la place du vôtre\./);
+    await page.tap('.toast:has-text("Le plan collé a pris la place du vôtre") button:has-text("Annuler")');
+    assert.deepEqual(peShape(await last()), peShape(doc));
+    // 3. Au tableau de bord, pareil. D'autres chapitres s'ajoutent sans changer le total : rien n'est encore écrit
+    const drop = text => page.evaluate(t => {
+      const dt = new DataTransfer();
+      dt.setData('text/plain', t);
+      document.getElementById('addChapterInput').dispatchEvent(new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true }));
+    }, text);
+    await drop(lines.join('\n'));
+    assert.deepEqual([names(d = await last()), target(d)], [lines, 25]);
+    await drop('Bilan\nRemerciements au tuteur');
+    d = await last();
+    assert.deepEqual([d.chapters.length, target(d)], [8, 25]);
+    assert.ok((await toasts(page)).some(t => /^2 chapitres ajoutés\.\s*(Annuler)?$/.test(t.replace(/\s+/g, ' ').trim())), (await toasts(page)).join(' | '));
+    // 4. Des pages écrites : l'ordre est celui du collage, chaque partie garde les siennes, et le total ne grandit que de ce qui arrive
+    const mine = d.chapters.find(c => c.title === 'II Mes missions');
+    await page.fill(`#win-${mine.id}`, '2');
+    await page.press(`#win-${mine.id}`, 'Tab');
+    assert.equal(written(await last()), 2);
+    const again = ['Remerciements au tuteur', ...lines.slice(0, 2), 'III Analyse', 'II Mes missions', '- Le stock', 'Bilan', 'Conclusion', 'Annexes'];
+    await open();
+    await pe('paste');
+    await page.fill('#pePaste', again.join('\n'));
+    assert.match(await plain('#peForm .pe-d'), /^Il prend la place du vôtre : tous vos titres y sont, vos pages restent\./);
+    await add();
+    d = await last();
+    assert.deepEqual([names(d), written(d)], [again.filter(t => !/^-/.test(t)), 2]);
+    assert.deepEqual([d.chapters[4].id, d.chapters[4].subsections.map(s => [s.title, s.writtenPages])], [mine.id, [['Le stock', 2]]]);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Modifier mon plan au téléphone : ce qu\'un autre appareil ou le chrono enregistre pendant ce temps n\'est ni effacé ni annulé', async () => {
     const uid = 'u_pe_deux';
     const { ctx, page, plain, last, open, part, pe, done, foot } = await peOpen(uid);

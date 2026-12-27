@@ -3890,11 +3890,11 @@ function addChapterInline() {
   planGrew(`« ${trunc(title, 40)} » ajouté${state.group ? 'e' : ''}${next ? ` avant « ${trunc(next.title, 40)} »` : ''}.`, was, snap);
 }
 /** Le plan s'est allongé d'ici : on dit où, et de combien. Un total ne grossit pas sans un mot. */
-function planGrew(what, was, snap) {
+function planGrew(what, was, snap, undone = 'Ajout annulé') {
   const total = totals().total;
   const more = total - was;
   toast(typo(`${what}${more > 0 ? ` ${fmtInt(more)} ${pageWord(more)} de plus au plan, ${fmtInt(total)} en tout.` : ''}`), '',
-    { undo: true, duration: 7000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, 'Ajout annulé') } });
+    { undo: true, duration: 7000, action: { label: 'Annuler', fn: () => restoreSnapshot(snap, undone) } });
 }
 
 /** Un plan tient en quelques mots par ligne ; plusieurs centaines de mots en paragraphes, c'est un document. */
@@ -3916,7 +3916,7 @@ function takeDocument(html, text) {
   linkDocument(link);
 }
 
-/** Collage dans le champ « ajouter un chapitre » (plusieurs lignes : tout un plan, qui s'ajoute au vôtre) ou dans la zone de saisie du plan (inText). */
+/** Collage dans le champ « ajouter un chapitre » (plusieurs lignes : tout un plan, qui rejoint le vôtre) ou dans la zone de saisie du plan (inText). */
 function handlePlanPaste(e, inText) {
   const text = e.clipboardData ? e.clipboardData.getData('text') : '';
   if (text && isDocument(text)) {
@@ -3932,7 +3932,7 @@ function handlePlanPaste(e, inText) {
   if (!requireReady()) return;
   const snap = snapshotState();
   const was = totals().total;
-  const r = Plan.graft(state.chapters, planToChapters(plan, 0));
+  const r = Plan.paste(state.chapters, pastedPlan(text), { team: () => !!state.group, keeps: id => heldOf(id).some });
   if (!r.ok) { toast('Tout est déjà dans votre plan.'); return; }
   planMoved(r);
   saveNow();
@@ -3940,7 +3940,19 @@ function handlePlanPaste(e, inText) {
   const n = state.chapters.filter(c => r.fresh.includes(c.id)).length;
   const s = r.fresh.length - n;
   const [what, many] = n ? [`${n} ${state.group ? `partie${n > 1 ? 's' : ''} ajoutée` : `chapitre${n > 1 ? 's' : ''} ajouté`}`, n > 1] : [`${s} sous-partie${s > 1 ? 's' : ''} ajoutée`, s > 1];
-  planGrew(`${what}${many ? 's' : ''}.`, was, snap);
+  if (r.whole) planGrew('Le plan collé a pris la place du vôtre.', was, snap, 'Votre plan est revenu comme avant.');
+  else planGrew(`${what}${many ? 's' : ''}.`, was, snap);
+}
+/** Un plan collé, prêt à rejoindre le sien (Plan.paste). typed : le collage donne ses pages ; les autres suivent la moyenne de ce qui existe. */
+function pastedPlan(text) {
+  const plan = parsePlanText(text);
+  const chapters = planToChapters(plan, 0);
+  plan.forEach((c, i) => {
+    const each = c.subs.some(s => s.target);
+    if (c.target && !each) chapters[i].typed = true;                    // pour tout le chapitre : ses sous-parties se les partagent
+    c.subs.forEach((s, j) => { if (s.target || (c.target && each)) chapters[i].subsections[j].typed = true; });
+  });
+  return chapters;
 }
 
 /** Le poids d'une partie quand on répartit des pages : une introduction ou une conclusion est plus courte qu'un chapitre. */
@@ -4206,7 +4218,7 @@ const planEdit = createPlanEdit({
   review: id => (state.group ? null : { label: 'Relecture', now: (findCh(id) || {}).review || '', all: [['sent', W().reader.sentTo], ['revise', 'À corriger'], ['ok', 'Validé']] }),
   setReview: (id, v) => markReview(id, v),
   remind: id => remindSupervisor(id),
-  readPlan: text => planToChapters(parsePlanText(text), 0),
+  readPlan: pastedPlan,
   isDocument,
   readDocument: takeDocument,
   templates: () => openTemplateModal(),

@@ -4877,6 +4877,57 @@ const planOf = () => [
   assert.deepEqual(P.find(l, 'c1').ch.subsections.map(x => [x.targetPages, x.writtenPages]), [[4, 4], [3, 0], [3, 0]]);
   assert.deepEqual([P.totalOf(l), written(l)], [all, 12.5]);
 
+  // Coller de nouveau son plan : tant que rien n'est écrit, le total choisi ne bouge pas ; et si tous ses titres s'y retrouvent, il prend la place de l'autre
+  {
+    let n = 0;
+    /** « Méthode 20* [Terrain, Entretiens] » : un plan prêt à coller. * : ses pages sont tapées. */
+    const part = (t, each) => { const [, title, p, star] = /^(.*?)(?: (\d+)(\*)?)?$/.exec(t); return { id: `q${++n}`, title, targetPages: Number(p) || each, writtenPages: 0, ...(star ? { typed: true } : {}) }; };
+    const read = (text, each = 10) => text.split(' | ').map(c => { const [, head, subs] = /^(.*?)(?: \[(.*)\])?$/.exec(c); return { ...part(head, each), expanded: true, subsections: subs ? subs.split(', ').map(s => part(s, 5)) : [] }; });
+    const show = list => list.map(c => `${c.title}${c.subsections.length ? ` [${c.subsections.map(s => `${s.title} ${s.targetPages}`).join(', ')}]` : ` ${c.targetPages}`}`).join(' | ');
+    const alone = { team: () => false, keeps: () => false };
+    const put = (list, text, on = alone, each = 10) => { const r = P.paste(list, read(text, each), on); return [show(list), P.totalOf(list), !!r.whole, r.ok]; };
+    // Bilel : son premier collage a mis tout le plan sur une ligne, 25 pages ; le second donne six parties, et toujours 25 pages (143 avant)
+    let b = read("Intro / I Présentation de l'entreprise / II Mes missions / III Analyse / Conclusion / Annexes 25");
+    const six = put(b, "Intro 25 | I Présentation de l'entreprise 25 | II Mes missions 25 | III Analyse 25 | Conclusion 9 | Annexes 9");
+    assert.deepEqual([six[1], six[2], b.map(c => c.title)], [25, true, ['Intro', "I Présentation de l'entreprise", 'II Mes missions', 'III Analyse', 'Conclusion', 'Annexes']]);
+    assert.ok(b.every(c => c.targetPages >= 2), show(b));
+    // Tout était au même étage : les sous-parties descendent d'un étage, sans rester aussi en chapitres
+    b = read('Intro 5 | Cadre 5 | Lois 5 | Usages 5 | Conclusion 5');
+    assert.deepEqual([put(b, 'Intro | Cadre [Lois, Usages] | Conclusion').slice(1), b.map(c => c.title + c.subsections.length)], [[25, true, true], ['Intro0', 'Cadre2', 'Conclusion0']]);
+    // Il en manque un : il s'ajoute, comme avant ; le total reste, partagé entre tous
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual([put(b, 'Cadre | Discussion 30').slice(1), b.map(c => c.title)], [[90, false, true], ['Intro', 'Cadre', 'Discussion', 'Conclusion']]);
+    // Des pages tapées dans le collage sont tenues, les autres cèdent ; s'il les donne toutes, c'est lui qui dit le total
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual(put(b, 'Discussion 40*'), ['Intro 16 | Cadre 17 | Discussion 40 | Conclusion 17', 90, false, true]);
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual(put(b, 'Intro 5* | Conclusion 5* | Cadre 40*'), ['Intro 5 | Conclusion 5 | Cadre 40', 50, true, true]);
+    b = read('Intro 5 | Conclusion 5');
+    assert.deepEqual(put(b, 'Intro | Cadre 20* | Conclusion'), ['Intro 1 | Cadre 20 | Conclusion 1', 22, true, true], 'plus que le total choisi : c\'est écrit');
+    b = read('Intro 5 | Méthode [Terrain 4, Entretiens 8]');
+    assert.deepEqual(put(b, 'Intro | Méthode 24* [Terrain 12, Entretiens 12]'), ['Intro 1 | Méthode [Terrain 8, Entretiens 16]', 25, true, true], 'des pages pour tout le chapitre : ses morceaux gardent leurs proportions');
+    // Des pages écrites : l'ordre collé, les parties de plus, et rien d'autre ne bouge. Le total grandit, comme avant
+    b = read('Intro 10 | Cadre 10 [Lois 4, Usages 6] | Résultats 10 | Conclusion 5');
+    b[1].subsections[0].writtenPages = 3;
+    const ids = b.map(c => c.id).concat(b[1].subsections.map(s => s.id));
+    const r = P.paste(b, read('1. Intro | Résultats | 3. Cadre [Usages, Débats 7, Lois] | Discussion 12 | Conclusion'), alone);
+    assert.deepEqual([show(b), r.whole, r.fresh.length], ['Intro 10 | Résultats 10 | Cadre [Usages 6, Débats 7, Lois 4] | Discussion 12 | Conclusion 5', true, 2]);
+    assert.deepEqual([ids.every(id => P.find(b, id)), b[2].subsections[2].writtenPages], [true, 3], 'chacune garde son identifiant et ses pages');
+    // … un titre mis bout à bout ou à un autre étage n'y suffit plus : on ajoute, rien ne s'en va. Un texte dans l'éditeur, ou un document suivi, compte pareil
+    for (const [set, on] of [[l => { l[2].writtenPages = 1; }, alone], [l => { l[2].docKey = 'lois'; }, alone], [() => {}, { team: () => false, keeps: () => true }]]) {
+      b = read('Intro 5 | Cadre 5 | Lois 5');
+      set(b);
+      assert.deepEqual([put(b, 'Intro | Cadre [Lois]', on)[2], b.map(c => c.title)], [false, ['Intro', 'Cadre', 'Lois']]);
+    }
+    // Dans un groupe, il s'ajoute, et les pages des autres ne bougent pas
+    b = read('Intro 5 | Cadre 5');
+    assert.deepEqual(put(b, 'Cadre | Suite 8* | Intro', { team: () => true, keeps: () => false }), ['Intro 5 | Cadre 5 | Suite 8', 18, false, true]);
+    // Le même, sans rien de changé : il n'y a rien à faire
+    b = read('Intro 5 | Cadre [Lois 4, Usages 6]');
+    assert.deepEqual(put(b, 'Intro | Cadre [Lois, Usages]'), ['Intro 5 | Cadre [Lois 4, Usages 6]', 15, false, false]);
+    assert.ok(!JSON.stringify(b).includes('typed'), 'la marque du collage ne reste pas au plan');
+  }
+
   // La place habituelle d'un chapitre de plus : avant ce qui ferme l'écrit, sauf s'il en fait partie
   const plan = (...t) => t.map((title, i) => ({ id: `k${i}`, title, targetPages: 10, writtenPages: 0, subsections: [] }));
   assert.equal(P.usualPlace(plan('Introduction', 'Cadre', '5. Conclusion générale', 'Bibliographie', 'Annexe 1 : Questionnaire'), 'Discussion'), 2);

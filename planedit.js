@@ -102,7 +102,7 @@ export function createPlanEdit(ctx) {
   function ahead() {
     const copy = () => JSON.parse(JSON.stringify(list()));
     if (fresh) { const c = copy(); P.add(c, { id: 'x', title: fresh.title.trim() || 'x', target: fresh.target }, where(fresh.place)); return c; }
-    if (paste) { const c = copy(); return P.graft(c, ctx.readPlan(pasted)).ok ? c : null; }
+    if (paste) { const c = copy(); return P.paste(c, ctx.readPlan(pasted), ctx).ok ? c : null; }
     const f = $('peTarget');
     if (on && !part && f && num('peTarget') > 0) { const c = copy(); P.setTarget(c, on, num('peTarget')); return c; }
     return null;
@@ -273,25 +273,30 @@ export function createPlanEdit(ctx) {
   /* ---------- coller un plan ---------- */
   const pasteForm = () => `<li class="pe-new"><form class="pe-panel" id="peForm">
       <p class="pe-q">Coller un plan</p>
-      <p class="pe-d">${typo(`${list().length ? word('Il s\'ajoute au vôtre. ', 'Il s\'ajoute à celui du groupe. ') : ''}Une ligne par ${word('chapitre', 'partie')} ; les sous-parties en retrait, avec un tiret ou numérotées 2.1.`)}</p>
+      <p class="pe-d">${list().length ? '<span id="peHow"></span> ' : ''}${typo(`Une ligne par ${word('chapitre', 'partie')} ; les sous-parties en retrait, avec un tiret ou numérotées 2.1.`)}</p>
       <textarea id="pePaste" class="pe-field" rows="4" autocomplete="off" aria-label="Le plan à ajouter" placeholder="${esc('Introduction\nMéthode, 20 p.\n- Le terrain\n- Les entretiens')}">${esc(pasted)}</textarea>
       <p class="pe-d" id="peCount" role="status"></p>
       <ol class="pe-peek" id="pePeek"></ol>
       ${two('Retour', '<button type="submit" class="btn btn-primary" id="pePut">Ajouter</button>')}
     </form></li>`;
-  /** Ce qui va s'ajouter, tel qu'on l'a compris, avant de toucher au plan. */
+  /** Ce qui va s'ajouter, tel qu'on l'a compris, avant de toucher au plan ; ou le plan entier, s'il va prendre la place de l'autre (P.paste). */
   function peek() {
     const more = ctx.readPlan(pasted);
     const copy = JSON.parse(JSON.stringify(list()));
-    const got = P.graft(copy, JSON.parse(JSON.stringify(more)));
+    const got = P.paste(copy, JSON.parse(JSON.stringify(more)), ctx);
     const isNew = x => got.fresh.includes(x.id);
-    const chs = copy.filter(isNew);
-    const subs = more.flatMap(c => c.subsections).filter(isNew).length;
+    const chs = got.whole ? copy : copy.filter(isNew);
+    const subs = got.whole ? copy.flatMap(c => c.subsections).length : more.flatMap(c => c.subsections).filter(isNew).length;
     const count = [[chs.length, word('chapitre', 'partie')], [subs, 'sous-partie']].filter(([n]) => n).map(([n, w]) => `${n}${NB}${w}${n > 1 ? 's' : ''}`).join(' et ');
     // Ce qui les suivra dans le plan, si c'est la même partie pour tous : la conclusion, d'ordinaire
     const next = new Set(chs.map(c => copy.slice(copy.indexOf(c) + 1).find(x => !isNew(x))));
     const then = next.size === 1 ? [...next][0] : null;
-    put('peCount', !more.length ? '' : got.ok ? `${count} à ajouter${then ? `, avant ${q(then.title)}` : ''}.` : 'Tout est déjà dans votre plan.');
+    put('peCount', !more.length ? '' : got.whole ? `${count} en tout.` : got.ok ? `${count} à ajouter${then ? `, avant ${q(then.title)}` : ''}.` : 'Tout est déjà dans votre plan.');
+    if ($('peHow')) {
+      $('peHow').textContent = typo(!got.whole ? word('Il s\'ajoute au vôtre.', 'Il s\'ajoute à celui du groupe.')
+        : `Il prend la place du vôtre : tous vos titres y sont${P.rows(copy).some(r => r.written > 0) ? ', vos pages restent' : ''}.`);
+    }
+    $('pePut').textContent = got.whole ? 'Remplacer' : 'Ajouter';
     $('pePut').disabled = more.length > 0 && !got.ok;
     const size = new Map(P.rows(copy).map(r => [r.id, r.target]));
     const line = (x, cls) => `<li class="${cls}${isNew(x) ? '' : ' had'}"><span>${esc(x.title)}</span><small>${isNew(x) ? pg(size.get(x.id)) : 'déjà là'}</small></li>`;
@@ -570,18 +575,19 @@ export function createPlanEdit(ctx) {
   function graft() {
     if (!pasted.trim()) { toast(`Collez votre plan dans le cadre, une ligne par ${word('chapitre', 'partie')}.`, 'warn', { key: 'pe' }); refocus('#pePaste'); return; }
     if (ctx.isDocument(pasted)) { const t = pasted; pasted = ''; close(); ctx.readDocument('', t); return; }
-    const r = act('', () => P.graft(list(), ctx.readPlan(pasted)));
+    const r = act('', () => P.paste(list(), ctx.readPlan(pasted), ctx));
     if (!r) return;
     const ids = r.fresh;
-    past[past.length - 1].seen = ids[0];
+    const said = r.whole ? 'Le plan collé a pris la place du vôtre.' : '';
+    Object.assign(past[past.length - 1], said ? { said } : { seen: ids[0] });
     for (const x of ids) mine.add(x);
     pasted = '';
     leave();
     render();
-    showAll(ids);
-    flash(ids);
-    refocus(`${at(ids[0])} .pe-open`);
-    say(`${ids.length} parties ajoutées`);
+    if (ids.length) { showAll(ids); flash(ids); }
+    refocus(ids.length ? `${at(ids[0])} .pe-open` : '#peUndo');
+    if (said) told(said, 'le remet');
+    else say(`${ids.length} parties ajoutées`);
   }
 
   /* ---------- découper : répartir les pages écrites ---------- */
