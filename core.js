@@ -682,6 +682,16 @@ export function creditedLater(state, k) {
   return null;
 }
 
+/**
+ * Ce texte (son empreinte, fp) a déjà été lu, mot pour mot : les lectures de ce document faites depuis, de la plus récente à la plus
+ * ancienne. null s'il est nouveau, ou si c'est encore la dernière lecture.
+ */
+export function readSince(log, fp, key) {
+  const at = fp ? (log || []).map(e => e.f).lastIndexOf(fp) : -1;
+  const since = at < 0 ? [] : log.slice(at + 1).filter(e => e.k === key || e.k === log[at].k);
+  return since.length ? since.reverse() : null;
+}
+
 /** Ce qu'une synchro a porté à un jour passe à un autre : pages écrites, reprises et coupes. */
 export function moveSync(state, e, to) {
   if (e.d === to) return;

@@ -289,17 +289,8 @@ function alignPrints(ah, bh) {
  * Renvoie le nombre de mots revenus.
  */
 export function restoredWords(ledger, a, b, { commit = true } = {}) {
-  const count = p => {
-    const m = new Map();
-    for (let i = 0; i < p.h.length; i++) {
-      const e = m.get(p.h[i]);
-      if (e) e.n++;
-      else m.set(p.h[i], { n: 1, w: p.w[i] });
-    }
-    return m;
-  };
-  const A = count(a);
-  const B = count(b);
+  const A = counts(a);
+  const B = counts(b);
   let back = 0;
   if (ledger.size) {
     for (const [h, e] of B) {
@@ -323,6 +314,78 @@ export function restoredWords(ledger, a, b, { commit = true } = {}) {
     if (ledger.size > 20000) ledger.clear();     // une coupe énorme : on ne garde pas tout en mémoire
   }
   return back;
+}
+
+/** Combien de fois chaque phrase s'y trouve : Map(empreinte → { n, w }). */
+function counts(p) {
+  const m = new Map();
+  for (let i = 0; i < p.h.length; i++) {
+    const e = m.get(p.h[i]);
+    if (e) e.n++;
+    else m.set(p.h[i], { n: 1, w: p.w[i] });
+  }
+  return m;
+}
+const surplus = (e, h, A) => e.n - (A.has(h) ? A.get(h).n : 0);
+
+/**
+ * Le même registre, sur plusieurs jours : cuts = [{ day, led }], du plus ancien au plus récent. Une ancienne version du fichier donnée par
+ * erreur le jeudi, la bonne le lundi : ce qui revient n'a pas été écrit lundi, ni coupé jeudi. Rend, du plus récent au plus ancien, ce qui
+ * est revenu de chacun : [{ cut, words }], most mots en tout au plus ; ces phrases quittent le registre.
+ */
+export function wordsBack(cuts, a, b, most = Infinity) {
+  const A = counts(a);
+  const more = [];
+  for (const [h, e] of counts(b)) { const n = surplus(e, h, A); if (n > 0) more.push({ h, n, w: e.w }); }
+  const out = [];
+  let room = most;
+  for (const cut of cuts.slice().reverse()) {
+    let words = 0;
+    for (const x of more) {
+      const led = x.n > 0 ? cut.led.get(x.h) : null;
+      if (!led) continue;
+      const k = Math.min(x.n, led.n);
+      words += k * x.w;
+      x.n -= k;
+      led.n -= k;
+      if (!led.n) cut.led.delete(x.h);
+    }
+    words = Math.min(words, room);
+    room -= words;
+    if (words > 0) out.push({ cut, words });
+  }
+  return out;
+}
+/** Ce que b n'a plus entre au registre de ce jour-là. out : un document remplacé par un autre, dont le départ n'a rien retiré à la journée. */
+export function keepCut(cuts, day, a, b, out = false) {
+  const B = counts(b);
+  let cut = cuts.find(c => c.day === day && !c.out === !out);
+  for (const [h, e] of counts(a)) {
+    const n = surplus(e, h, B);
+    if (n <= 0) continue;
+    if (!cut) cuts.push(cut = { day, led: new Map(), ...(out ? { out: 1 } : {}) });
+    const led = cut.led.get(h);
+    if (led) led.n += n;
+    else cut.led.set(h, { n, w: e.w });
+  }
+  // De très grosses coupes : on ne garde pas tout en mémoire, les plus anciennes s'oublient d'abord
+  while (cuts.reduce((s, c) => s + c.led.size, 0) > 20000) cuts.shift();
+}
+/**
+ * Les phrases que b a de plus que a, et qui étaient déjà dans le document, là où on ne les suivait pas (rest) : une partie retirée du plan
+ * puis réunie à sa voisine, un morceau d'annexe remonté dans un chapitre. Elles n'ont pas été écrites à l'instant. but : les registres des
+ * coupes, qui savent mieux ce que devient la journée où elles sont parties.
+ */
+export function alreadyThere(rest, a, b, but = []) {
+  const A = counts(a);
+  const more = new Map();
+  for (const [h, e] of counts(b)) { const n = surplus(e, h, A); if (n > 0 && !but.some(c => c.led.has(h))) more.set(h, n); }
+  const keep = [];
+  for (let i = 0; more.size && i < rest.h.length; i++) {
+    const n = more.get(rest.h[i]) || 0;
+    if (n > 0) { keep.push(i); more.set(rest.h[i], n - 1); }
+  }
+  return { h: Uint32Array.from(keep, i => rest.h[i]), w: Uint16Array.from(keep, i => rest.w[i]), seg: Int32Array.from(keep, i => rest.seg[i]) };
 }
 
 /**

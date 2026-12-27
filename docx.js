@@ -106,8 +106,21 @@ export async function analyzePdf(source, opts = {}) {
   res.headingSource = r.headingSource;   // 'outline' (signets), 'tags' (titres balisés), 'layout' (mise en forme), 'plan', ''
   res.scanned = !!r.scanned;             // pages scannées : pas de texte, seulement un nombre de pages
   res.docTitle = r.docTitle || '';
+  res.savedAt = r.savedAt || null;
   return res;
 }
+
+/**
+ * Le moment où ce texte a été enregistré, tel que le logiciel l'a écrit dans le fichier (Word : docProps/core.xml ; LibreOffice : meta.xml).
+ * Un fichier venu d'un mail ou d'un nuage porte, lui, la date de son téléchargement. En millisecondes, ou null.
+ */
+export function savedIn(xml) {
+  const m = /<(?:dcterms:modified|dc:date)\b[^>]*>\s*([^<]{10,40}?)\s*</.exec(xml || '');
+  const at = m ? Date.parse(m[1].replace(/(\.\d{3})\d+/, '$1')) : NaN;        // sans fuseau (LibreOffice), c'est l'heure d'ici
+  return at > 946684800000 ? at : null;
+}
+
+const dated = (res, xml) => { if (res) res.savedAt = savedIn(xml); return res; };
 
 /**
  * Lit un fichier (File) et renvoie l'analyse commune à tous les formats.
@@ -126,10 +139,10 @@ export async function parseDocumentFile(file, opts = {}) {
     const zip = await openArchive(buf);
     const read = p => zip.text(p).catch(e => { throw e instanceof DocxError ? e : new DocxError('bad-xml'); });
     if (zip.has('word/document.xml')) {
-      const [docXml, stylesXml, appXml, footXml, endXml, themeXml, relsXml] = await Promise.all([
+      const [docXml, stylesXml, appXml, footXml, endXml, themeXml, relsXml, coreXml] = await Promise.all([
         read('word/document.xml'), read('word/styles.xml'), read('docProps/app.xml'),
         read('word/footnotes.xml'), read('word/endnotes.xml'), read('word/theme/theme1.xml'),
-        read('word/_rels/document.xml.rels'),
+        read('word/_rels/document.xml.rels'), zip.text('docProps/core.xml').catch(() => null),
       ]);
       // En-têtes et pieds de page : s'ils débordent de la marge, ils réduisent la hauteur utile des pages
       const parts = {};
@@ -140,12 +153,12 @@ export async function parseDocumentFile(file, opts = {}) {
         const target = /\bTarget="([^"]+)"/.exec(m[0]);
         if (id && target) parts[id[1]] = await read(target[1].startsWith('/') ? target[1].slice(1) : `word/${target[1]}`);
       }
-      return analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeXml, parts, pdf: opts.pdf || null, tune: opts.tune, planTitles: opts.planTitles });
+      return dated(await analyzeDocx({ docXml, stylesXml, appXml, footXml, endXml, themeXml, parts, pdf: opts.pdf || null, tune: opts.tune, planTitles: opts.planTitles }), coreXml);
     }
     if (zip.has('content.xml')) {
       const [contentXml, stylesXml, metaXml, mime] = await Promise.all([read('content.xml'), read('styles.xml'), read('meta.xml'), read('mimetype')]);
       if (mime && !/opendocument\.text/.test(mime)) throw new DocxError('not-docx'); // tableur, présentation…
-      return analyzeOdt({ contentXml, stylesXml, metaXml, planTitles: opts.planTitles });
+      return dated(await analyzeOdt({ contentXml, stylesXml, metaXml, planTitles: opts.planTitles }), metaXml);
     }
     if (/\.pages$/i.test(name) || zip.has('Index/Document.iwa')) throw new DocxError('pages');
     if (zip.names.some(n => /^(xl|ppt)\//.test(n)) || /\.(key|numbers)$/i.test(name)) throw new DocxError('not-text');
@@ -191,7 +204,7 @@ export async function parseDocumentFile(file, opts = {}) {
     // LibreOffice « à plat » : un seul fichier XML pour le texte, les styles et les statistiques
     if (buf.byteLength > 4 * MAX_TEXT) throw new DocxError('too-big');
     const xml = decodeText(buf);
-    return analyzeOdt({ contentXml: xml, stylesXml: null, metaXml: xml, planTitles: opts.planTitles });
+    return dated(await analyzeOdt({ contentXml: xml, stylesXml: null, metaXml: xml, planTitles: opts.planTitles }), (/<office:meta>[\s\S]*?<\/office:meta>/.exec(xml) || [''])[0]);
   }
   if (/\.html?$/i.test(name) || file.type === 'text/html') {
     if (buf.byteLength > MAX_TEXT) throw new DocxError('too-big');

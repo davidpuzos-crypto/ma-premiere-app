@@ -8131,7 +8131,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
   const wCall = (kind, id) => `<w:r><w:${kind}Reference w:id="${id}"/></w:r>`;
   /** styles : { identifiant: [nom dans Word, réglages de paragraphe] } ; image : les octets d'un PNG, que `wPic` pose dans un paragraphe. */
   const wPic = '<w:r><w:drawing><wp:inline xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing"><wp:extent cx="1800000" cy="900000"/><a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:blipFill><a:blip r:embed="rIdImg"/></pic:blipFill></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>';
-  const wDocx = async (name, body, { notes = '', ends = '', links = [], prefs = null, styles = null, image = null } = {}) => {
+  const wDocx = async (name, body, { notes = '', ends = '', links = [], prefs = null, styles = null, image = null, saved = '' } = {}) => {
     const H = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n';
     const REL = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
     const NS = `xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="${REL}"`;
@@ -8144,6 +8144,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       ['word/_rels/document.xml.rels', `${H}<Relationships xmlns="${PKG}/relationships"><Relationship Id="rId4" Type="${REL}/footnotes" Target="footnotes.xml"/><Relationship Id="rId5" Type="${REL}/endnotes" Target="endnotes.xml"/>${links.map((h, i) => `<Relationship Id="rIdL${i + 1}" Type="${REL}/hyperlink" Target="${xmlOf(h)}" TargetMode="External"/>`).join('')}${styles ? `<Relationship Id="rIdSty" Type="${REL}/styles" Target="styles.xml"/>` : ''}${image ? `<Relationship Id="rIdImg" Type="${REL}/image" Target="media/image1.png"/>` : ''}</Relationships>`],
       ...(styles ? [['word/styles.xml', `${H}<w:styles ${NS}><w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/></w:style>${Object.entries(styles).map(([id, [said, pPr = '']]) => `<w:style w:type="paragraph" w:styleId="${id}"><w:name w:val="${said}"/><w:pPr>${pPr}</w:pPr></w:style>`).join('')}</w:styles>`]] : []),
       ...(image ? [['word/media/image1.png', image]] : []),
+      ...(saved ? [['docProps/core.xml', `${H}<cp:coreProperties xmlns:cp="${PKG}/metadata/core-properties" xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><dcterms:modified xsi:type="dcterms:W3CDTF">${saved}</dcterms:modified></cp:coreProperties>`]] : []),
       ['word/document.xml', `${H}<w:document ${NS}><w:body>${body}<w:sectPr/></w:body></w:document>`],
       ['word/footnotes.xml', `${H}<w:footnotes ${NS}>${notes}</w:footnotes>`],
       ['word/endnotes.xml', `${H}<w:endnotes ${NS}>${ends}</w:endnotes>`],
@@ -16303,6 +16304,50 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Fermer la page dans la seconde : la page notée se retrouve, même si la base de l\'appareil n\'a rien reçu', async () => {
+    const at = (hour, more = {}) => ({ ...shelfPlan([6, 28, 12]), updatedAt: `${addDays(TODAY, -1)}T${hour}:00:00.000Z`, clientId: 'ailleurs', ...more });
+    /** Une page notée, la fenêtre fermée aussitôt, et rouverte : la base est alors comme avant ce geste, ou telle que then la dit. */
+    const closed = async (uid, then = d => d, config = {}) => {
+      const key = `users/${uid}/thesis/main`;
+      const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [key]: at(10) }, config });
+      await page.addInitScript(() => { const v = sessionStorage.getItem('__lose'); if (v) { localStorage.setItem('__fbstore', v); sessionStorage.removeItem('__lose'); } });
+      await page.goto(BASE);
+      await page.waitForSelector('.chapter-card');
+      await page.waitForTimeout(1200);
+      const before = await page.evaluate(() => { window.__fbHang = true; return JSON.parse(localStorage.getItem('__fbstore')); });      // le serveur n'a pas le temps de répondre
+      await page.click('#ch-c3 .pg-btn.plus');
+      await page.evaluate(v => sessionStorage.setItem('__lose', v), JSON.stringify({ ...before, [key]: then(before[key]) }));
+      await page.reload();
+      await page.waitForSelector('.chapter-card');
+      const left = () => page.evaluate(u => localStorage.getItem('jdb_left_' + u), uid);
+      return { ctx, page, left, last: async () => { await flush(page); return docOf(page, uid); } };
+    };
+    // 1. La base n'a rien reçu : la page est là, et cette fois elle s'enregistre
+    let o = await closed('u_ferme');
+    assert.equal(await o.page.inputValue('#win-c3'), '13');
+    let d = await o.last();
+    assert.deepEqual([d.chapters[2].writtenPages, d.activity[TODAY], await o.left()], [13, 1, null]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+    // 2. Un autre appareil a enregistré après : c'est lui qui a raison
+    o = await closed('u_ferme2', d => ({ ...d, updatedAt: `${addDays(TODAY, 1)}T10:00:00.000Z`, clientId: 'tablette', chapters: d.chapters.map(c => (c.id === 'c1' ? { ...c, writtenPages: 9 } : c)) }));
+    d = await o.last();
+    assert.deepEqual([d.chapters.map(c => c.writtenPages), await o.left()], [[9, 28, 12], null]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+    // 3. Le serveur en savait un peu plus que cet appareil (un second projet, créé ailleurs ce matin) : les deux restent
+    const NOVEL = 'roman00001';
+    o = await closed('u_ferme3', d => ({ ...d, updatedAt: `${addDays(TODAY, -1)}T11:00:00.000Z`, clientId: 'tablette', projects: { [NOVEL]: { ...shelfPlan([1, 2, 3]), documentTitle: 'La jetée' } } }),
+      { cacheFirst: true, serverDelay: 700, stale: { 'users/u_ferme3/thesis/main': at(10) } });
+    assert.equal(await o.page.inputValue('#win-c3'), '13', 'dès l\'ouverture, sur ce que l\'appareil sait');
+    await o.page.waitForTimeout(800);
+    assert.equal(await o.page.inputValue('#win-c3'), '13', 'et encore quand le serveur a répondu');
+    d = await o.last();
+    assert.deepEqual([d.chapters[2].writtenPages, d.projects[NOVEL].documentTitle, await o.left()], [13, 'La jetée', null]);
+    assert.deepEqual(o.page._errors, []);
+    await o.ctx.close();
+  });
+
   await test('Tableau de bord au téléphone : total d\'un toucher, demi-pages, « Annuler », beaucoup de pages d\'un coup, journée corrigée', async () => {
     const uid = 'u_gestes';
     const Y = addDays(TODAY, -1);
@@ -19983,9 +20028,15 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     for (let i = 0; i < w.length; i += 90) lines.push(wP('<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>', wT(w.slice(i, i + 90).join(' ') + '.', '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/>')));
     return wP(`<w:pPr><w:pStyle w:val="${style}"/></w:pPr>`, wT(title)) + lines.join('');
   };
-  const wBook = (name, ...parts) => wDocx(name, parts.map(([t, p, subs = [], key = t]) => bookPart('Titre1', t, p, key) + subs.map(([st, sp, sk = st]) => bookPart('Titre2', st, sp, sk)).join('')).join(''),
-    { styles: { Titre1: ['heading 1', '<w:pageBreakBefore/>'], Titre2: ['heading 2'] } });
-  const giveBook = async (page, name, ...parts) => page.setInputFiles('#docxInput', await wBook(name, ...parts));
+  /** file : le nom du fichier, ou { name, saved } : la date que Word y a écrite (sinon, il n'en porte pas). */
+  const wBook = (file, ...parts) => wDocx(file.name || file, parts.map(([t, p, subs = [], key = t]) => bookPart('Titre1', t, p, key) + subs.map(([st, sp, sk = st]) => bookPart('Titre2', st, sp, sk)).join('')).join(''),
+    { saved: file.saved || '', styles: { Titre1: ['heading 1', '<w:pageBreakBefore/>'], Titre2: ['heading 2'] } });
+  const giveBook = async (page, file, ...parts) => {
+    const f = await wBook(file, ...parts);
+    if (!file.saved) return page.setInputFiles('#docxInput', f);
+    // Téléchargé à l'instant : c'est la date que porte le fichier, quand Word y a écrit la sienne
+    return page.evaluate(({ b, n }) => { window.handleDocxFile(new File([Uint8Array.from(atob(b), c => c.charCodeAt(0))], n, { lastModified: Date.now() })); }, { b: f.buffer.toString('base64'), n: f.name });
+  };
   /** « Introduction 2 | Méthode [Terrain 3, Entretiens 2] » : les pages écrites de chaque partie du plan. */
   const pagesOf = d => d.chapters.map(c => c.title + (c.subsections.length ? ` [${c.subsections.map(s => `${s.title} ${s.writtenPages}`).join(', ')}]` : ` ${c.writtenPages}`)).join(' | ');
   const linkOpen = async (uid, { plan = null, tel = false, at = '' } = {}) => {
@@ -20513,6 +20564,113 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(d.activity['2027-01-26'], 3);
     d = await read(['Introduction', 3], ...doc(6).slice(1));
     assert.deepEqual([d.activity['2027-01-26'], pagesOf(d)], [3, 'Introduction 3 | En cuisine 6 | Dans l\'assiette 2 | Conclusion 1'], 'écrite dans l\'introduction');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  /** Un document suivi jour après jour, horloge en main. */
+  const linkDays = async (uid, at, total, ...parts) => {
+    const o = await linkOpen(uid, { at });
+    const { page } = o;
+    const now = async () => { await page.clock.runFor(1500); return docOf(page, uid); };
+    const days = async n => { await page.clock.fastForward(n * 24 * 3600000); await page.waitForTimeout(150); };
+    const again = async () => { await page.reload(); await page.waitForSelector('.chapter-card'); await page.evaluate(() => { window.showOpenFilePicker = undefined; }); };
+    const read = async (file, ...more) => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      await giveBook(page, file, ...more);
+      await toastSeen(page, /(relu\s:|Déjà à jour)/, 15000);
+      return now();
+    };
+    await giveBook(page, 'memoire.docx', ...parts);
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await page.fill('#docxTotal', String(total));
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    return { ...o, now, days, again, read, d: await now() };
+  };
+
+  await test('Un document qui revient : une ancienne version donnée par erreur, puis la bonne un autre jour, ne compte rien deux fois', async () => {
+    // Trois pages font seize lignes rondes : les phrases d'une version se retrouvent telles quelles dans la suivante
+    const doc = a => [['Introduction', 3], ['Analyse', a], ['Conclusion', 3]];
+    const o = await linkDays('u_revient', '2027-01-11T10:00:00+01:00', 60, ...doc(6));
+    const { page, days, again, read } = o;
+    const net = d => ['12', '14', '18', '19', '20'].map(k => [d.activity, d.cuts || {}].map(x => Math.round((x[`2027-01-${k}`] || 0) * 10) / 10 || 0));
+    await days(1);                       // mardi 12 : trois pages
+    let d = await read('memoire.docx', ...doc(9));
+    assert.deepEqual([written(d), net(d)[0]], [15, [3, 0]]);
+    await days(2);                       // jeudi 14 : la version du lundi, reprise par erreur
+    d = await read('memoire.docx', ...doc(6));
+    assert.deepEqual([written(d), net(d)[1]], [12, [-3, 3]]);
+    await days(4);                       // lundi 18 : la bonne, avec trois pages de plus. L'application a été fermée entre-temps
+    await again();
+    d = await read('memoire.docx', ...doc(12));
+    await toastSeen(page, /3\sp\. écrites, 3\sp\. remises en place aujourd'hui/);
+    assert.deepEqual([written(d), net(d)], [18, [[3, 0], [0, 0], [3, 0], [0, 0], [0, 0]]], 'trois pages écrites lundi, et jeudi n\'a rien perdu');
+    // « Annuler » défait tout, jeudi compris ; donné de nouveau, il compte de la même façon
+    await page.click('.toast[data-key="docx"] .toast-act');
+    d = await o.now();
+    assert.deepEqual([written(d), net(d)[1], net(d)[2]], [12, [-3, 3], [0, 0]]);
+    d = await read('memoire.docx', ...doc(12));
+    assert.deepEqual([written(d), net(d)[1], net(d)[2]], [18, [0, 0], [3, 0]]);
+    // Une vraie coupe, puis un autre appareil, qui n'a pas ces empreintes : la bonne version y a déjà été lue, mot pour mot
+    await days(1);
+    d = await read('memoire.docx', ...doc(6));
+    assert.deepEqual([written(d), net(d)[3]], [12, [-6, 6]]);
+    await page.evaluate(() => new Promise(r => { const q = indexedDB.open('jdb-prints', 1); q.onsuccess = () => { const t = q.result.transaction('docs', 'readwrite'); t.objectStore('docs').clear(); t.oncomplete = () => { q.result.close(); r(); }; }; }));
+    await days(1);
+    await again();
+    d = await read('memoire.docx', ...doc(12));
+    assert.deepEqual([written(d), net(d)[3], net(d)[4]], [18, [0, 0], [0, 0]]);
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Un fichier reçu par mail : ses pages vont au jour où il a été enregistré ; une version plus ancienne se signale, même incomplète', async () => {
+    const doc = (a, end = true) => [['Introduction', 2], ['Méthode', 3], ['Analyse', a], ...(end ? [['Conclusion', 1]] : [])];
+    const o = await linkDays('u_mail', '2027-01-11T10:00:00+01:00', 60, ...doc(6));
+    const { page, days, read } = o;
+    // Écrit mardi soir sur l'ordinateur, envoyé par mail, téléchargé jeudi sur le téléphone : le fichier porte la date de jeudi, Word dit mardi
+    await days(3);
+    let d = await read({ name: 'memoire.docx', saved: '2027-01-12T20:30:00Z' }, ...doc(8));
+    await toastSeen(page, /\+2\sp\.\smar\.\s12\sjanv\., jour où le fichier a été enregistré/);
+    assert.deepEqual([d.activity['2027-01-12'], d.activity['2027-01-14'] || 0], [2, 0]);
+    // Une date figée par le programme qui l'a écrit ne dit rien : c'est aujourd'hui
+    await days(1);
+    d = await read({ name: 'memoire.docx', saved: '2013-12-23T23:15:00Z' }, ...doc(9));
+    assert.equal(d.activity['2027-01-15'], 1);
+    // Plus ancienne, sans sa conclusion, sous un autre nom ou sous le même : l'aperçu s'ouvre et le dit
+    await days(1);
+    d = await read({ name: 'memoire.docx', saved: '2027-01-16T08:00:00Z' }, ...doc(10));
+    await days(1);
+    for (const name of ['memoire.docx', 'memoire (1).docx']) {
+      await giveBook(page, { name, saved: '2027-01-12T20:30:00Z' }, ...doc(8, false));
+      await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+      await until(async () => /plus ancien/.test(await plain(page, '#docxModal')), 'la version plus ancienne se signale');
+      assert.match(await plain(page, '#docxModal'), name === 'memoire.docx'
+        ? /Ce fichier est plus ancien que celui que vous aviez donné : il a été enregistré le 12 janv\. 2027, l'autre le 16 janv\. 2027\./
+        : /Ce fichier est plus ancien que « memoire\.docx » : il a été enregistré le 12 janv\. 2027, l'autre le 16 janv\. 2027\./);
+      await page.keyboard.press('Escape');
+      await page.waitForSelector('#docxModal.hidden', { state: 'attached' });
+    }
+    assert.equal(written(await o.now()), 16, 'rien n\'a bougé');
+    assert.deepEqual(page._errors, []);
+    await o.ctx.close();
+  });
+
+  await test('Une partie retirée du plan, puis réunie à sa voisine dans le document : ses pages y étaient déjà, elles ne sont pas « écrites »', async () => {
+    const o = await linkOpen('u_reunit');
+    const { page, last, give } = o;
+    const A = ['Introduction', 2], C = ['Conclusion', 1];
+    let d = await linkFirst(o, [A, ['Méthode', 0, [['Terrain', 6], ['Entretiens', 3]]], C], 60);
+    const [, methode] = d.chapters;
+    await planDo(page, methode.subsections[1].id, '[data-pe="delete"]', '[data-pe="gone"]');
+    d = await last();
+    assert.deepEqual([written(d), dayNet(d)], [9, [0, 0]]);
+    d = await give('memoire.docx', [A, ['Méthode', 0, [['Terrain', 6], ['Entretiens', 3]]], C]);
+    assert.equal(written(d), 9, 'retirée : le document ne la remet pas');
+    // Dans Word, son titre disparaît : son texte fait partie de « Terrain », avec trois pages de plus
+    d = await give('memoire.docx', [A, ['Méthode', 0, [['Terrain', 12, [['Terrain', 6], ['Entretiens', 3], ['Suite', 3]]]]], C]);
+    assert.deepEqual([written(d), dayNet(d)], [15, [3, 0]], 'trois pages écrites, pas six');
     assert.deepEqual(page._errors, []);
     await o.ctx.close();
   });
