@@ -20424,6 +20424,46 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Des fautes corrigées un peu partout se disent « relues et corrigées », un passage récrit « retravaillé » ; pas une page de plus', async () => {
+    const { ctx, page, last } = await linkOpen('u_fautes');
+    // 120 phrases de seize mots, quatre pages
+    const words = bookText('Introduction', 1920);
+    const text = Array.from({ length: 120 }, (_, i) => words.slice(i * 16, i * 16 + 16).join(' '));
+    const give = async list => {
+      await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
+      const lines = Array.from({ length: 24 }, (_, i) => wP('<w:pPr><w:spacing w:line="360" w:lineRule="auto"/><w:jc w:val="both"/></w:pPr>',
+        wT(list.slice(i * 5, i * 5 + 5).map(t => `${t}.`).join(' '), '<w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman"/><w:sz w:val="24"/>')));
+      await page.setInputFiles('#docxInput', await wDocx('memoire.docx', wP('<w:pPr><w:pStyle w:val="Titre1"/></w:pPr>', wT('Introduction')) + lines.join(''), { styles: { Titre1: ['heading 1', '<w:pageBreakBefore/>'] } }));
+    };
+    await give(text);
+    await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
+    await page.click('#docxApply');
+    await page.waitForSelector('.chapter-card');
+    const pages = written(await last());
+    // Une faute dans une phrase sur deux : une lettre, ou un mot de trop
+    const fixed = text.map((t, i) => (i % 2 ? t : i % 4 ? t.replace(/^\S+ /, '') : t.replace(/^\S+/, w => `${w}r`)));
+    await give(fixed);
+    await toastSeen(page, /^memoire\.docx relu\s: 2\sp\. relues et corrigées/, 15000);
+    let d = await last();
+    assert.deepEqual([written(d), d.activity[TODAY] >= -0.1, Math.round(d.rework[TODAY])], [pages, true, 2]);
+    assert.match(await page.textContent('#tdSub'), /^2\sp\. relues et corrigées/);
+    // Puis un passage récrit, plus long : la journée n'est plus une simple relecture
+    await page.reload();
+    await page.waitForSelector('.chapter-card');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    const more = bookText('Autrement dit', 480);
+    await give(fixed.map((t, i) => (i < 40 || i >= 60 ? t : more.slice((i - 40) * 24, (i - 40) * 24 + 24).join(' '))));
+    await toastSeen(page, /^memoire\.docx relu\s: \+0,\d\sp\. écrite, 0,\d\sp\. retravaillée/, 15000);
+    d = await last();
+    assert.match(await page.textContent('#tdWork'), /^Aussi aujourd'hui\s: 2,\d\sp\. retravaillées/);
+    // L'historique dit de chaque mise à jour ce qu'elle était
+    await page.evaluate(() => window.openDocxModal());
+    assert.match(await page.textContent('#syncLogLast'), /0,\d\sp\. retravaillée/);
+    assert.match(await page.textContent('#syncLogList'), /2\sp\. relues et corrigées/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   await test('Relier un document : à un plan tapé à la main, à un plan d\'exemple, à un plan vide avec un seul chapitre', async () => {
     // 1. Un plan à soi, avec des pages notées : ce que le document n'a pas reste, sauf si l'on préfère ne garder que le document
     let { ctx, page, last, give } = await linkOpen('u_main', { plan: handPlan(['Introduction=3/10', ['Méthode', 'Terrain=2/15', 'Entretiens=0/15'], 'Résultats=5/30', 'Conclusion=0/10'], { activity: { [addDays(TODAY, -1)]: 2 } }) });

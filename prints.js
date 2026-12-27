@@ -416,6 +416,7 @@ export function alreadyThere(rest, a, b, but = [], still = null) {
  * Renvoie, en mots :
  *   written    écrit : phrases nouvelles, sans phrase disparue au même endroit, et la suite d'une phrase qu'on a finie
  *   reworked   retravaillé : phrases nouvelles qui en remplacent d'autres, au même endroit
+ *   mended     … dont corrigé : autant de phrases qu'avant à cet endroit, et celle-ci a autant de mots, à un près
  *   cut        coupé : phrases disparues que rien ne remplace
  *   moved      déplacé : phrases retrouvées ailleurs (ni écrites ni coupées)
  *   kept       resté en place
@@ -426,7 +427,7 @@ export function alreadyThere(rest, a, b, but = [], still = null) {
 export function comparePrints(a, b) {
   const na = a && a.h ? a.h.length : 0;
   const nb = b && b.h ? b.h.length : 0;
-  const res = { written: 0, reworked: 0, cut: 0, moved: 0, kept: 0, parts: new Map(), similar: na ? 0 : 1 };
+  const res = { written: 0, reworked: 0, mended: 0, cut: 0, moved: 0, kept: 0, parts: new Map(), similar: na ? 0 : 1 };
   const part = s => { let p = res.parts.get(s); if (!p) { p = { written: 0, reworked: 0, cut: 0 }; res.parts.set(s, p); } return p; };
   const segOf = j => (b.seg && j >= 0 && j < nb ? b.seg[j] : -1);
   if (!na && !nb) return res;
@@ -486,22 +487,25 @@ export function comparePrints(a, b) {
   for (let end = 0; end <= nb; end++) {
     if (end < nb && inPlace[end] < 0) continue;
     const endA = end < nb ? inPlace[end] : na;
-    let gone = 0;
-    for (let i = ia; i < endA; i++) if (!usedA[i]) gone += a.w[i];
     // Une phrase qu'on n'avait pas finie d'écrire ouvre la nouvelle, mot pour mot : ces mots-là sont restés. Ni l'écrit ni le coupé n'en changent
     const begun = new Map();         // rang dans b → les mots qu'elle avait déjà
-    if (gone && letters && jb < end) {
+    if (letters && jb < end) {
       const open = new Map();
-      for (let i = ia; i < endA; i++) if (!usedA[i]) open.set(a.h[i], a.w[i]);
+      for (let i = ia; i < endA; i++) if (!usedA[i]) open.set(a.h[i], i);
       for (let j = jb; j < end && open.size; j++) {
-        const h = movedFrom[j] < 0 ? begunAs(letters[j], open) : 0;
-        if (!h || open.get(h) > b.w[j]) continue;
-        begun.set(j, open.get(h));
-        gone -= open.get(h);
-        res.kept += open.get(h);
+        const h = movedFrom[j] < 0 ? begunAs(letters[j], open) : 0, i = open.get(h);
+        if (!h || a.w[i] > b.w[j]) continue;
+        begun.set(j, a.w[i]);
+        usedA[i] = 1;
+        res.kept += a.w[i];
         open.delete(h);
       }
     }
+    let gone = 0;
+    const was = [], now = [];        // les mots des phrases disparues, et des nouvelles
+    for (let i = ia; i < endA; i++) if (!usedA[i]) { gone += a.w[i]; was.push(a.w[i]); }
+    for (let j = jb; j < end; j++) if (movedFrom[j] < 0 && !begun.has(j)) now.push(b.w[j]);
+    if (was.length === now.length) was.forEach((n, k) => { if (Math.abs(n - now[k]) < 2) res.mended += Math.min(n, now[k]); });
     // Les phrases nouvelles absorbent d'abord ce qui a disparu au même endroit (retravaillé), le reste est écrit
     let last = -2;
     for (let j = jb; j < end; j++) {

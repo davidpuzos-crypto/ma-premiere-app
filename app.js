@@ -308,7 +308,7 @@ function defaultState() {
     docIgnore: [],           // parties du document que l'utilisateur a choisi d'ignorer
     link: '',                // à plusieurs : le document commun, quand le Journal ne sait pas le lire
     help: '',                // à plusieurs : depuis quel jour le groupe demande un point à son enseignant·e
-    syncLog: [],             // dernières synchros : [{ t, s, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, u, b, f, ww, rw, cw }] (voir logSync)
+    syncLog: [],             // dernières synchros : [{ t, s, k, n, d, a, p, w, c: [{ n: partie, d: pages }], x, r, q, u, b, f, ww, rw, cw }] (voir logSync)
     // Éditeur (onglet « Écrire ») : store = où sont gardés les textes ('' pas encore choisi, 'account', 'device'), dev = l'appareil
     // qui les garde en mode 'device', on = le suivi vient de l'éditeur (null : pas encore décidé), typo = typographie française à la
     // frappe, layout = mise en page (voir paper.js), own = chapitres comptés d'après leur texte ({ id: true | false })
@@ -585,6 +585,7 @@ function normalizeState(d) {
       x: ['new', 'plan'].includes(e.x) ? e.x : '',
       // Pages retravaillées et coupées ; empreintes après la synchro ; mots écrits, retravaillés, coupés (null : non mesuré)
       r: Math.max(0, num(e.r)),
+      q: e.q ? 1 : 0,                              // retravaillées, ou seulement relues et corrigées
       u: Math.max(0, num(e.u)),
       b: Math.max(0, num(e.b)),
       f: typeof e.f === 'string' && /^[a-z0-9-]{1,24}$/.test(e.f) ? e.f : '',
@@ -1987,16 +1988,23 @@ function addWork(field, pages, day = todayKey()) {
   scheduleJournalRender();
 }
 
-/** « +2,3 p. écrites », « 4,1 p. retravaillées », « 0,5 p. coupée » : ce qu'une journée ou une synchro a fait du texte. */
-function workBits(written, reworked, cut, back = 0) {
-  const say = (v, word) => `${fmt1(v)}\u00A0p. ${word}${v >= 1.95 ? 's' : ''}`;
+/** « +2,3 p. écrites », « 4,1 p. retravaillées », « 0,5 p. coupée » : ce qu'une journée ou une synchro a fait du texte. mended : on n'a fait que corriger des fautes. */
+function workBits(written, reworked, cut, back = 0, mended = false) {
+  const s = v => (v >= 1.95 ? 's' : '');
+  const say = (v, word) => `${fmt1(v)}\u00A0p. ${word}${s(v)}`;
   const bits = [];
   if (written >= 0.05) bits.push('+' + say(written, 'écrite'));
   else if (written <= -0.05) bits.push('−' + say(-written, 'retirée'));
-  if (reworked >= 0.05) bits.push(say(reworked, 'retravaillée'));
+  if (reworked >= 0.05) bits.push(mended ? `${say(reworked, 'relue')} et corrigée${s(reworked)}` : say(reworked, 'retravaillée'));
   if (cut >= 0.05) bits.push(say(cut, 'coupée'));
   if (back >= 0.05) bits.push(`${say(back, 'remise')} en place`);
   return bits;
+}
+
+/** Ce jour-là, n'a-t-on fait que relire et corriger ? L'historique des mises à jour le dit ; s'il ne sait pas tout de ce jour, c'est « retravaillé ». */
+function mendedOn(day) {
+  const list = state.syncLog.filter(e => e.d === day && e.r > 0);
+  return list.length > 0 && list.every(e => e.q) && list.reduce((n, e) => n + e.r, 0) > reworkedOn(state, day) - 0.05;
 }
 
 /* Partie « en cours » : la dernière sur laquelle des pages ont été notées.
@@ -2783,7 +2791,7 @@ function renderTodayFigures(fc) {
   // Une journée passée à reprendre son texte : pas de pages en plus, mais du travail, et il se voit
   const reworkDay = !(done > 0) && (rw > 0 || ct > 0);
   setText('tdSub', reworkDay
-    ? typo(`${workBits(0, rw, ct).join(', ')} aujourd'hui. ${rw > 0 ? 'Réécrire, c\'est écrire' : 'Un texte qui maigrit avance aussi'} : la journée compte, la série aussi.`)
+    ? typo(`${workBits(0, rw, ct, 0, mendedOn(today)).join(', ')} aujourd'hui. ${rw > 0 ? 'Réécrire, c\'est écrire' : 'Un texte qui maigrit avance aussi'} : la journée compte, la série aussi.`)
     : !reached && pause
     ? typo(`${pauseName(pause.kind)} jusqu'au ${fmtDateShort(pause.to)} : le Journal n'attend pas de pages. Votre série est à l'abri.`)
     : !reached && joker ? `${none ? 'Journée' : 'Joker posé : journée'} off assumée, la série est préservée.`
@@ -2806,7 +2814,7 @@ function renderTodayFigures(fc) {
   if (also) {
     const away = elsewhereOn(state, today);
     const bits = [
-      ...(done > 0 ? workBits(0, rw, ct) : []),
+      ...(done > 0 ? workBits(0, rw, ct, 0, mendedOn(today)) : []),
       ...(away ? away.by.filter(x => x.w >= 0.05).map(x => `${fmt1(x.w)} ${pageWord(x.w)} dans « ${trunc(x.name, 32)} »`) : []),
     ];
     also.classList.toggle('hidden', !bits.length);
@@ -6998,7 +7006,8 @@ function docxBase(m, cur, fp) {
 }
 
 /**
- * Ce que le texte est devenu depuis la dernière lecture, en mots : { written, reworked, cut }.
+ * Ce que le texte est devenu depuis la dernière lecture, en mots : { written, reworked, cut } ; mended : ce qui est retravaillé n'est, pour
+ * les trois quarts au moins, que des fautes corrigées (comparePrints).
  * null quand on ne peut pas le dire (première synchro, autre découpage, empreintes absentes de cet appareil, texte
  * presque entièrement différent) : la synchro s'en tient alors à l'écart du nombre de mots, comme avant la 5.2.
  */
@@ -7022,7 +7031,7 @@ function docxMeasure(m, cur) {
     cut = Math.max(0, cut, -net);
     written = net + cut;
   } else if (written - cut !== net) return null;
-  return { written, reworked, cut };
+  return { written, reworked, cut, mended: d.mended >= d.reworked * 0.75 };
 }
 
 /**
@@ -7209,6 +7218,7 @@ function applyDocx(m, quick) {
   const meas = m.count ? docxMeasure(m, cur) : null;
   const inPages = w => { const v = m.wpp > 0 ? Math.round((w / m.wpp) * 100) / 100 : 0; return v >= 0.05 ? v : 0; };
   const reworkP = meas ? inPages(meas.reworked) : 0;
+  const mended = !!meas && meas.mended;
   const cutP = meas ? inPages(meas.cut) : grown < 0 ? -grown : 0;       // plus court, sans qu'on sache où : au moins autant a été coupé
   const prevBase = _prints.get(m.key) || null;
   // Un passage coupé plus tôt dans la journée et remis en place : ce n'est pas du texte écrit, et il n'est plus coupé
@@ -7297,7 +7307,7 @@ function applyDocx(m, quick) {
   // Trouvé à l'ouverture, dans un document qui ne dit pas de quand datent ses pages : peut-être d'hier (renderFound)
   const opened = !sess && !m.saved && !!(m.gdoc || m.url) && !!m.known && m.known.at < todayKey() && day === todayKey();
   const logged = same ? null : logSync(m, {
-    day, act, pageDelta, changes, reworkP, cutP, backP, fp, into, opened,
+    day, act, pageDelta, changes, reworkP, mended, cutP, backP, fp, into, opened,
     // En mots : ce qu'un autre appareil devra retirer de sa propre mesure (null : synchro non portée au journal)
     words: !counted ? null : meas ? [meas.written, meas.reworked, meas.cut] : [Math.max(0, netWords), 0, Math.max(0, -netWords)],
   });
@@ -7323,7 +7333,7 @@ function applyDocx(m, quick) {
 
   // Les pages vont au jour où le fichier a été enregistré : on le dit quand ce n'est pas aujourd'hui
   const when = day === todayKey() ? 'aujourd\'hui' : `${relDay(day).toLowerCase()}, jour où ${m.day === day ? 'vous l\'avez écrit' : 'le fichier a été enregistré'}`;
-  const work = reworkP || cutP || backP || lateP ? workBits(act + cutP - backP, reworkP, cutP, backP + lateP).join(', ') : '';
+  const work = reworkP || cutP || backP || lateP ? workBits(act + cutP - backP, reworkP, cutP, backP + lateP, mended).join(', ') : '';
   const some = Math.abs(act) >= 0.05;                      // en deçà, « +0 p. » ne dirait rien
   const named = m.replace ? [] : out.renamed;
   const detail = m.recount && pageDelta ? `pages recomptées (${fmtInt(before)} → ${fmtInt(before + pageDelta)})${some ? `, ${signedPages(act)} ${when}` : ''}`
@@ -7504,7 +7514,7 @@ function partChanges(before) {
  * Inscrit une synchro dans l'historique (les SYNC_KEEP dernières sont gardées).
  * into : la ligne à compléter au lieu d'en ajouter une (les relectures d'une même séance suivie en direct).
  */
-function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP = 0, fp = null, words = null, into = null, opened = false }) {
+function logSync(m, { day, act, pageDelta, changes, reworkP = 0, mended = false, cutP = 0, backP = 0, fp = null, words = null, into = null, opened = false }) {
   const r2 = v => Math.round(v * 100) / 100;
   let entry = {
     t: `${todayKey()}T${nowHHMM()}`,
@@ -7518,7 +7528,7 @@ function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP
     w: docxComparable(m) ? Math.round(m.inclWords - m.before) : null,
     c: changes.slice(0, SYNC_PARTS).map(c => ({ n: String(c[0]).slice(0, 60), d: c[1] })),
     x: m.replace ? 'plan' : !m.known ? 'new' : '',
-    r: reworkP, u: cutP, b: backP, f: fp || '',
+    r: reworkP, q: reworkP && mended ? 1 : 0, u: cutP, b: backP, f: fp || '',
     ww: words ? words[0] : null, rw: words ? words[1] : 0, cw: words ? words[2] : 0,
   };
   const log = state.syncLog;
@@ -7532,7 +7542,7 @@ function logSync(m, { day, act, pageDelta, changes, reworkP = 0, cutP = 0, backP
       a: r2(into.a + entry.a), p: r2(into.p + entry.p),
       w: into.w === null || entry.w === null ? null : into.w + entry.w,
       c: [...byPart].filter(([, d]) => d).sort((x, y) => Math.abs(y[1]) - Math.abs(x[1])).slice(0, SYNC_PARTS).map(([n, d]) => ({ n, d })),
-      r: r2(into.r + entry.r), u: r2(into.u + entry.u), b: r2(into.b + entry.b),
+      r: r2(into.r + entry.r), q: [into, entry].filter(e => e.r).every(e => e.q) ? 1 : 0, u: r2(into.u + entry.u), b: r2(into.b + entry.b),
       ww: into.ww === null || entry.ww === null ? null : into.ww + entry.ww, rw: into.rw + entry.rw, cw: into.cw + entry.cw,
     };
     state.syncLog = [...log.slice(0, -1), entry];
@@ -7561,7 +7571,7 @@ function renderSyncLog() {
     const bits = [];
     if (e.x === 'plan') bits.push('plan refait');
     else if (e.x === 'new') bits.push('première lecture');
-    const work = e.r || e.u || e.b ? workBits(e.a + e.u - e.b, e.r, e.u, e.b).join(', ') : '';
+    const work = e.r || e.u || e.b ? workBits(e.a + e.u - e.b, e.r, e.u, e.b, e.q).join(', ') : '';
     if (work) bits.push(`${work} au journal ${ofDay(e.d)}`);
     else if (e.a) bits.push(`${signedPages(e.a)} au journal ${ofDay(e.d)}`);
     else if (e.p) bits.push(`${signedPages(e.p)} sans toucher au journal`);

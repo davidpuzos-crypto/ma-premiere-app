@@ -1866,6 +1866,15 @@ console.log('core.js : écrit, retravaillé, coupé OK');
   d = P.comparePrints(begun, parted([ended[0], ['Les grands ponts suspendus apparaissent en France.', 0], ended[2]]));
   assert.deepEqual([d.written, d.reworked, d.cut], [3, 4, 0]);
   assert.deepEqual(Object.keys(structuredClone(begun)), ['h', 'w', 'seg']);
+  assert.equal(P.comparePrints(begun, parted(ended)).mended, 0);
+  // Des fautes corrigées un peu partout : chaque phrase reprise a autant de mots qu'avant, à un près. Le compte est le même, on sait le dire
+  d = P.comparePrints(a, doc(base.map((t, i) => (i % 3 ? t : i % 2 ? t.replace('compte', 'comte') : t.replace('dix ', '')))));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.mended], [0, 133, 7, 133]);
+  // Un passage récrit, plus long ou en plus de phrases, n'en est pas
+  d = P.comparePrints(a, doc([...base.slice(0, 10), 'Un tout autre passage, bien plus long que celui qu\'il remplace dans ce chapitre.', ...base.slice(11)]));
+  assert.deepEqual([d.written, d.reworked, d.mended], [4, 10, 0]);
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(8, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.mended], [30, 50, 0]);
   // Identifiant d'un jeu d'empreintes : stable, sensible au contenu
   assert.equal(P.printsId(a), P.printsId(doc(base)));
   assert.notEqual(P.printsId(a), P.printsId(doc(base.slice(1))));
