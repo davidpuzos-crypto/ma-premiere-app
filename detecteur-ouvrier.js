@@ -9,7 +9,7 @@ let ort = null;
 let session = null;
 let tokens = null;
 let longest = 512;
-let dropped = 0;                                               // les demandes numérotées jusque-là sont abandonnées
+const dropped = new Set();                                     // les demandes abandonnées
 const say = (what, more) => postMessage({ what, ...more });
 const failed = (code, e) => { const x = new Error(String((e && e.message) || e || code)); x.code = code; return x; };
 const heavy = e => /memory|allocat|bad_alloc|out of bounds|RangeError|Aborted|unreachable/i.test(String(e && (e.name + ' ' + e.message)) || String(e));
@@ -20,14 +20,15 @@ async function sameAs(bytes, sha256) {
   const print = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
   return Array.from(print, b => (b < 16 ? '0' : '') + b.toString(16)).join('') === sha256;
 }
-/** Un fichier : la copie gardée, sinon le réseau, avec l'avancement. Une copie abîmée est redemandée. */
-async function take(box, base, file, step) {
+/** Un fichier : la copie gardée, sinon le réseau, avec l'avancement. Une copie abîmée est redemandée (again : elle se télécharge donc). */
+async function take(box, base, file, step, again) {
   const url = new URL(file.path, base).href;
   const key = `${url}?${file.sha256.slice(0, 16)}`;
   const kept = await box.match(key);
   if (kept) {
     const bytes = new Uint8Array(await kept.arrayBuffer());
-    if (bytes.length === file.bytes) { step(file.bytes); return bytes; }
+    if (bytes.length === file.bytes && await sameAs(bytes, file.sha256)) { step(file.bytes); return bytes; }
+    again();
     await box.delete(key);
   }
   let bytes = null;
@@ -72,7 +73,7 @@ async function open({ base, box: name, files, tokens: max, light }) {
   let told = 0;
   const step = n => { done += n; if (done - told > 250000 || done === total) { told = done; say('step', { done, total, fetched: missing > 0 }); } };
   const parts = {};
-  for (const f of files) (parts[f.role] = parts[f.role] || []).push(await take(box, base, f, step));
+  for (const f of files) (parts[f.role] = parts[f.role] || []).push(await take(box, base, f, step, () => { missing += f.bytes; }));
   tokens = openTokens(new TextDecoder().decode(parts.words[0]));
   // le moteur de calcul : un seul fichier de code, lu dans la copie gardée (sans réseau, il n'est nulle part ailleurs)
   const code = URL.createObjectURL(new Blob([parts.code[0]], { type: 'text/javascript' }));
@@ -110,11 +111,12 @@ async function run(ids) {
 let line = Promise.resolve();
 say('here', {});
 onmessage = ({ data }) => {
-  if (data.what === 'drop') { dropped = data.upTo; return; }
+  if (data.what === 'drop') { for (const id of data.ids || []) dropped.add(id); return; }
   line = line.then(async () => {
     if (data.what === 'open') { await open(data); say('ready', {}); return; }
-    if (data.id <= dropped) return;
-    const ids = tokens.tokensOf(data.text).slice(0, longest);
+    await new Promise(next => setTimeout(next));                // laisse arriver un « drop » avant de commencer le passage suivant
+    if (dropped.delete(data.id)) return;
+    const ids = tokens.tokensOf(data.text).slice(0, longest);  // un passage sur mille est plus long que cela : il perd sa fin
     say('note', { id: data.id, note: await run(ids), tokens: ids.length });
   }).catch(e => say('error', { id: data.id, code: e.code || (heavy(e) ? 'memory' : 'broken'), message: String(e.message || e) }));
 };

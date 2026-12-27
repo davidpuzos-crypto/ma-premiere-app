@@ -47,6 +47,15 @@ const para = (words, k = 0) => p(Array.from({ length: Math.round(words / 20) }, 
   assert.deepEqual(D.passagesOf([english]), []);
   assert.deepEqual(D.passagesOf(Array.from({ length: 40 }, () => p('Un point de la liste'))), []);
   assert.deepEqual(D.passagesOf([p('12 45,3 78 % 1998 14 25,1 12 % 2003 45 21,7 8 % 2004 '.repeat(30))]), []);
+  // l'espagnol partage « de, la, que, en, un, se » avec le français : il ne se lit pas non plus, une phrase citée n'arrête rien
+  const spanish = p('La biblioteca de la ciudad se abre por la mañana para los estudiantes, y con el frío del invierno muchos se quedan en la sala hasta la noche, como si la lluvia no fuera a parar. '.repeat(7));
+  assert.ok(D.frenchness(spanish.text) >= 0.25, 'le français seul ne l\'écarte pas');
+  assert.deepEqual(D.passagesOf([spanish]), []);
+  assert.equal(D.passagesOf([p(`${para(160).text} Il dit : como una casa. ${para(60).text}`)]).length, 1);
+  // un résumé ne se lit pas : le modèle s'y trompe trop ; ce qui l'entoure, si
+  const brief = { ...para(300), brief: true };
+  assert.deepEqual(D.passagesOf([h('Résumé'), brief]), []);
+  assert.deepEqual(D.passagesOf([h('Résumé'), brief, h('Méthode'), para(200, 3)]).map(x => [x.from[0], x.to[0]]), [[3, 3]]);
   // les sortes de blocs inconnues sont ignorées
   assert.deepEqual(D.passagesOf([{ text: para(300).text, kind: 'code' }, { text: para(300).text, kind: 'q' }]), []);
   assert.deepEqual(D.passagesOf([]), []);

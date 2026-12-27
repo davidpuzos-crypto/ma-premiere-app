@@ -34,6 +34,9 @@ export const retouch = (text, share, rnd) => text.split(' ').map(w => (rnd() < s
 
 const norm = s => ` ${String(s).normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim()} `;
 const holds = (doc, phrase) => (doc.norm || (doc.norm = norm(`${doc.title} . ${doc.text}`))).includes(norm(phrase));
+/** OpenAlex : une apostrophe ne sépare pas deux mots, « l'école » en est un seul. */
+const joined = s => ` ${(String(s).normalize('NFKD').replace(/\p{M}/gu, '').replace(/[’ʼ]/g, '\'').toLowerCase().match(/[\p{L}\p{N}]+(?:'[\p{L}\p{N}]+)*/gu) || []).join(' ')} `;
+const has = (doc, phrase) => (doc.joined || (doc.joined = joined(`${doc.title} . ${doc.text}`))).includes(joined(phrase));
 const said = s => (s.match(/"([^"]+)"/g) || []).map(x => x.slice(1, -1));
 
 /** « (T AND (F OR T)) OR F » : vrai ou faux. */
@@ -66,7 +69,7 @@ export function fakeServices({ hal = [], wiki = [], alex = [] } = {}) {
     const filter = u.searchParams.get('filter') || '';
     const only = (filter.match(/openalex_id:(\w+)/) || [])[1];
     const what = filter.replace(/^openalex_id:\w+,?/, '').replace('fulltext.search.exact:', '');
-    const docs = alex.filter(d => (!only || d.id === only) && (!what || truth(what.replace(/"([^"]+)"/g, (_, q) => (holds(d, q) ? 'T' : 'F')))));
+    const docs = alex.filter(d => (!only || d.id === only) && (!what || truth(what.replace(/"([^"]+)"/g, (_, q) => (has(d, q) ? 'T' : 'F')))));
     const full = /display_name/.test(u.searchParams.get('select'));
     return { meta: { count: docs.length }, results: docs.slice(0, 5).map(d => ({ id: `https://openalex.org/${d.id}`, ...(full ? { display_name: d.title, publication_year: d.year, authorships: [{ author: { display_name: d.by } }], doi: d.url || null, primary_location: null } : {}) })) };
   };

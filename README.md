@@ -345,27 +345,31 @@ Un sous-dossier par sorte de textes, des fichiers `.txt`, un paragraphe par lign
 
 #### Chercher ce qui est déjà publié
 
-Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quatorze mots environ (pour vingt au-delà de soixante pages), jamais pris dans un titre ni dans une citation dont la source est donnée. Trois mots pleins sur six, si possible : assez pour n'être l'expression de personne, et peu à changer pour qui retouche. Là où un document répond, on resserre : les mots d'alentour, cinq par cinq, disent où l'emprunt commence et finit. S'il en reste trop peu pour conclure, une seconde lecture décale de deux mots : un emprunt très retouché s'y montre.
+Tout le texte est lu, ou tout le travail. Un extrait de six mots part pour quatorze mots environ (pour vingt au-delà de soixante pages), jamais pris dans un titre ni dans une citation dont la source est donnée. Trois mots pleins sur six, si possible : assez pour n'être l'expression de personne, et peu à changer pour qui retouche. Là où un document répond, on resserre : les mots d'alentour, cinq par cinq, disent où l'emprunt commence et finit, au mot près. S'il en reste trop peu pour conclure, une seconde lecture décale de deux mots : un emprunt très retouché s'y montre.
 
-**Ce qui part.** Jamais un titre, un nombre, une adresse (courriel, compte, page web), ni un mot à majuscule : les noms de personnes et de lieux restent sur l'appareil, et les suites de mots se posent autour d'eux. Un nom tapé sans majuscule ne se reconnaît que s'il en porte une ailleurs dans le texte. Le reste part par petits bouts, et l'écran le dit avant : comme on cherche aussi les mots d'alentour, HAL reçoit la moitié d'un texte où rien n'est retrouvé, et jusqu'à quatre mots sur cinq d'un texte qui contient des emprunts ; Wikipédia et OpenAlex, jusqu'à un tiers. `tests/mesure-plagiat.mjs` compte ce qui part, et ce qui porterait un nom (rien).
+**Ce qui part.** Jamais un titre, un nombre, une adresse (courriel, compte, page web, quelle que soit sa fin), ni un mot à majuscule : les noms de personnes et de lieux restent sur l'appareil, et les suites de mots se posent autour d'eux. Un nom tapé sans majuscule ne se reconnaît que s'il en porte une ailleurs dans le texte. Le reste part par petits bouts, et l'écran le dit avant : comme on cherche aussi les mots d'alentour, HAL reçoit la moitié d'un texte où rien n'est retrouvé, et jusqu'à quatre mots sur cinq d'un texte qui contient des emprunts ; Wikipédia et OpenAlex, jusqu'à un tiers. `tests/mesure-plagiat.mjs` compte ce qui part, et ce qui porterait un nom (rien).
 
-Vingt mots au moins, presque d'affilée, ou vingt-cinq s'il y a des trous. Quand quatre documents ont les mêmes, il en faut soixante, sans compter les noms propres. Et sept au moins disent quelque chose. Sinon, l'on n'en parle pas. Une formule, un titre, l'article d'une loi ou le nom d'une institution se retrouvent partout.
+**Ce qui compte.** Une vingtaine de mots au moins, presque d'affilée, ou vingt-cinq s'il y a des trous. Quand quatre documents ont les mêmes, il en faut soixante, sans compter les noms propres. Et sept au moins disent quelque chose. Sinon, l'on n'en parle pas : une formule, un titre ou le nom d'une institution se retrouvent partout. Deux textes sur le même sujet ont aussi les mêmes expressions, l'une après l'autre : un passage plein de trous ne compte que si la moitié au moins de ce qui est retrouvé est rare (vingt documents de HAL au plus).
+
+**Ce que tout le monde recopie** (un engagement de non-plagiat, un serment, l'article d'une loi, une définition officielle) se reconnaît à ses extraits : moins d'un sur trois est rare. L'écran le montre à part, « Texte très répandu », sans le compter ni parler de copie : il demande d'où cela vient. Ce qu'un seul document a, juste avant ou juste après, se juge tout seul.
+
+**Ce que l'écran propose.** Des guillemets, seulement si tous les mots y sont : autour de mots changés, ils feraient une fausse citation. Sinon, d'ajouter la source, en note, à la fin de la phrase, dans chaque paragraphe repris (« Ibid. » après la première). Quand la source est déjà dans le paragraphe, il ne manque que les guillemets ; et si plus d'un mot sur dix a changé, il n'y a plus rien à dire. Encore faut-il que ce soit elle : le nom de l'auteur avec l'année ou le prénom, le titre entre guillemets, l'adresse. Un nom de famille seul, qui peut être celui de quelqu'un d'autre, ne suffit pas, et la source d'un paragraphe ne vaut pas pour le suivant. Les noms et les nombres ne partent jamais, donc ne se comparent pas : l'écran demande de vérifier dans le document avant de citer.
 
 - **HAL** cherche une suite exacte de mots dans le texte entier des documents déposés. C'est lui qui trouve l'essentiel.
 - **Wikipédia** (en français, en anglais pour un texte en anglais) cherche de même dans tous ses articles. L'article qui répond est comparé au texte sur l'appareil. Un extrait sur quatre passe d'abord, sur tout le texte, puis le reste. Un petit passage que trois articles ont mot pour mot est une formule.
-- **OpenAlex** cherche dans des articles et des thèses du monde entier, souvent sans en lire la fin. Il passe après HAL, et ne regarde que ce que HAL n'a pas trouvé.
+- **OpenAlex** cherche dans des articles et des thèses du monde entier, souvent sans en lire la fin. Il passe après HAL, et ne regarde que ce que HAL n'a pas trouvé. Il ne donne pas le texte de ses documents : on lui demande donc combien des mots s'y trouvent, en quelques fois, et l'écran dit « au moins » quand le compte n'est pas fini.
 
-Sans clé ni compte, une demande à la fois et par service, au rythme que chacun accepte ; un refus fait attendre, puis ralentir. Pause, arrêt et reprise ne redemandent rien. Se retiennent sur l'appareil, trente jours : l'empreinte des morceaux déjà cherchés, et la référence de ce qui a été retrouvé. Jamais une phrase.
+Sans clé ni compte, une demande à la fois et par service, au rythme que chacun accepte ; un refus fait attendre, puis ralentir. Après une pause ou un arrêt, la recherche reprend où elle en était ; seul le paquet interrompu (quarante-cinq extraits au plus) repart. Se retiennent sur l'appareil, trente jours : l'empreinte des morceaux déjà cherchés, celle de chaque passage retrouvé (un signe par mot, parmi soixante-quatre, pour savoir si on l'a récrit depuis), et la référence de sa source. Jamais une phrase.
 
 **Ce que cela vaut.** Mesuré en décembre 2026 : des passages de 51 thèses, mémoires et articles déposés dans HAL, recopiés au milieu de textes qui n'y sont pas, puis retouchés comme par quelqu'un qui cherche des synonymes : seuls les mots pleins changent. Part des passages retrouvés, dans des textes de dix, cinquante et cent pages :
 
 | Passage recopié | Tel quel | Un mot sur dix changé | Deux sur dix | Trois sur dix |
 |---|---|---|---|---|
-| 80 mots | 100 % | 75 à 91 % | 33 à 42 % | 3 à 7 % |
-| 150 mots | 100 % | 96 à 100 % | 56 à 73 % | 12 à 24 % |
-| 300 mots | 100 % | 100 % | 86 à 94 % | 23 à 28 % |
+| 80 mots | 100 % | 77 à 93 % | 33 à 49 % | 3 à 7 % |
+| 150 mots | 100 % | 98 à 100 % | 61 à 74 % | 14 à 22 % |
+| 300 mots | 100 % | 100 % | 92 à 100 % | 23 à 32 % |
 
-Aucun passage n'a été retrouvé ailleurs, en un million et demi de mots. Ces chiffres viennent de vrais documents, avec un HAL joué sur l'ordinateur (environ 70 passages par case et par longueur). Pour les refaire, après avoir touché à un réglage :
+D'un passage retrouvé, le texte souligne presque tout s'il est recopié tel quel (91 à 95 % de ses mots), 82 à 92 % à un mot changé sur dix, 60 à 80 % à deux, un tiers à trois quarts à trois. Rien n'a été retrouvé ailleurs, dans les 293 textes (73 400 mots) où ces passages étaient glissés, tirés plusieurs fois. Ces chiffres viennent de vrais documents, avec un HAL joué sur l'ordinateur (de 40 à 75 passages par case et par longueur ; 26, 132 et 233 demandes à HAL pour dix, cinquante et cent pages). Pour les refaire, après avoir touché à un réglage :
 
 ```bash
 node tests/mesure-plagiat.mjs <dossier>
@@ -373,7 +377,7 @@ node tests/mesure-plagiat.mjs <dossier>
 
 Le dossier contient « publies » (un fichier `.txt` par document) et « autres » (des textes qui n'y sont pas) ; il reste hors du dépôt.
 
-En vrai (avant que les noms ne restent sur l'appareil), avec les mêmes retouches, dans neuf textes de dix à cent pages (132 000 mots) : HAL a rendu les 28 passages recopiés tels quels, 33 sur 34 à un mot changé sur dix, 33 sur 47 à deux, 1 sur 9 à trois, et rien d'autre. Dans cent pages écrites par des personnes (lettres d'étudiants, récits, romans, articles du web), il a retrouvé dix passages, tous justes : ces lettres sont reproduites dans des thèses et des mémoires. Un texte fait exprès de remerciements, d'articles de loi, de titres et de noms d'institutions ne donne rien, ni dans HAL ni dans Wikipédia.
+En vrai, dans HAL, avec les mêmes retouches et 120 passages de 80 et 150 mots : 24 sur 24 à un mot changé sur dix, 27 sur 48 à deux, 4 sur 48 à trois, et rien d'autre. Recopiés tels quels, les 28 passages d'un essai précédent sont tous revenus. Et dans les 293 textes ordinaires (lettres d'étudiants, récits, romans, articles du web : 73 400 mots), HAL n'a retrouvé qu'un passage, et il y est vraiment.
 
 Wikipédia limite les demandes d'un réseau partagé comme celui de l'essai. Sur dix pages lues en entier, elle a rendu les six passages intacts ou à un mot changé sur dix, et 1 sur 3 à deux ; les textes longs restent à mesurer depuis un réseau ordinaire. Avec HAL et OpenAlex, dix pages demandent une petite minute, cinquante pages quatre minutes, cent pages cinq minutes.
 
@@ -385,14 +389,16 @@ Wikipédia limite les demandes d'un réseau partagé comme celui de l'essai. Sur
 
 Un petit modèle de langue, [ProseGuard](https://huggingface.co/ElderRyan/proseguard) (licence MIT, parti de mmBERT), qui lit un passage et rend une note : à quel point il ressemble aux textes d'IA qu'il a vus. Vocabulaire réduit au français, poids ramenés à 4 bits, il tient en 39 Mo ; avec le moteur de calcul, 55 Mo à télécharger une fois, gardés dans le cache `journal-de-bord-detecteur`, que les mises à jour du site ne vident pas. Il lui faut environ une seconde par passage sur un ordinateur, 220 Mo de mémoire, et Safari 16.4, Chrome 91 ou Firefox 114 au moins. **Aucun texte ne part.**
 
-**Ce qu'il montre.** Trois degrés, jamais un pourcentage : rien à signaler, « un peu », « fort ». Un passage signalé vient avec des pistes qui se vérifient (formules toutes faites, phrases toutes de la même longueur, ni nom ni chiffre) : ce ne sont pas ses raisons, qu'il ne sait pas donner. « Je garde » le fait taire pour ce passage. Il ne juge ni un texte de moins de 150 mots, ni une autre langue que le français. Ce qu'il voit n'est ni dans le compte, ni dans « Mon bilan », ni montré à un groupe ou à la promo.
+**Ce qu'il montre.** Trois degrés, jamais un pourcentage : rien à signaler, « un peu », « fort ». Un passage signalé vient avec des pistes qui se vérifient (formules toutes faites, phrases toutes de la même longueur, ni nom ni chiffre) : ce ne sont pas ses raisons, qu'il ne sait pas donner. « Je garde » le fait taire pour ce passage. Il ne juge ni un texte de moins de 150 mots, ni une autre langue que le français, ni un résumé (ce qui suit un titre « Résumé », « Abstract » ou « Summary », jusqu'au titre suivant et 850 mots au plus) : il s'y trompe quatre à six fois plus qu'ailleurs. L'écran dit combien de mots il a lus sur le total, et ce qu'il passe ; arrêté en route, il ne parle que de ce qu'il a lu. Un texte copié d'un PDF arrive coupé à chaque ligne : il le reconnaît et propose de recoller les lignes, d'un geste qui s'annule. Les en-têtes de page, les notes, les listes et les citations restent à part, et le trait d'union d'une fin de ligne se garde ou s'ôte d'après les autres mots du texte. Sur 120 chapitres de dix pages pris dans de vrais PDF : aucun en-tête ni aucune note mêlés au texte, et 10 mots mal recollés sur 489 coupés. Ce qu'il voit n'est ni dans le compte, ni dans « Mon bilan », ni montré à un groupe ou à la promo.
 
 **Ce qu'il vaut** (décembre 2026 ; seuils réglés sur une moitié des documents, taux mesurés sur l'autre ; le détail et les intervalles sont dans `detecteur/chiffres.json`) :
 
 | Textes | Passages | « Fort » | « Fort » ou « un peu » |
 |---|---|---|---|
-| Thèses, mémoires, articles d'avant les IA | 2 394 | 0,5 % | 1,9 % |
-| dont leurs résumés | 523 | 1,7 % | 4,6 % |
+| **Thèses, mémoires, articles d'avant les IA, sans leurs résumés (ce que l'écran annonce)** | 4 149 | 0,2 % | 1,3 % |
+| dont ceux tirés après le réglage | 2 278 | 0,2 % | 1,3 % |
+| Leurs résumés, que le détecteur ne lit plus | 1 023 | 1,3 % | 5,4 % |
+| Livres et romans | 236 | 0,4 % | 4,7 % |
 | Étudiants dont le français n'est pas la langue (des rédactions courtes et simples, sur deux sujets) | 167 | aucun | 1,8 % |
 | Réponses d'IA de 2025 et 2026, celles qui ont servi à choisir le modèle | 358 | 78 % | 91 % |
 | dont celles écrites sur le sujet d'un de ces mémoires | 60 | 62 % | 88 % |
@@ -401,7 +407,9 @@ Un petit modèle de langue, [ProseGuard](https://huggingface.co/ElderRyan/proseg
 | Texte d'une personne, reformulé par une IA | 30 | 10 % | 33 % |
 | Texte d'une personne, corrigé par une IA | 30 | 3 % | 7 % |
 
-Il laisse donc passer un texte d'IA bien retravaillé, souvent même un texte à peine retouché (sur treize passages d'IA signalés, deux seulement le restent sans leurs virgules, six avec une faute dans un mot sur dix), et se trompe quelquefois sur un texte sincère : l'écran le dit au même endroit que le résultat. Une relecture indépendante a refait ces chiffres, puis tiré 1 395 autres passages de thèses, de mémoires et d'articles : 2 signalés « fort », 17 en tout. « Aucun » sur 167 ne promet rien pour un mémoire écrit dans une langue apprise : le vrai taux peut aller jusqu'à 2 %. Essayé dans Firefox 155 et dans WebKit 26.6, le moteur de Safari, sur ordinateur ; pas encore sur un vrai téléphone. L'ouverture demande un instant 280 à 360 Mo de mémoire, puis 190 à 265. Le trafic de GitHub Pages (environ 100 Go par mois) couvre à peu près 1 800 téléchargements par mois.
+Il laisse donc passer un texte d'IA bien retravaillé, souvent même un texte à peine retouché (sur treize passages d'IA signalés, deux seulement le restent sans leurs virgules, six avec une faute dans un mot sur dix), et se trompe quelquefois sur un texte sincère : l'écran le dit au même endroit que le résultat. Le taux de 1,3 % vient de 869 documents ; à 95 %, le vrai est entre 0,9 et 1,7 % (entre 0,1 et 0,4 % pour « fort »). Une relecture indépendante a refait ces chiffres sur des textes que le réglage n'avait pas vus. « Aucun » sur 167 ne promet rien pour un mémoire écrit dans une langue apprise : le vrai taux peut aller jusqu'à 2 %. Essayé dans Firefox 155 et dans WebKit 26.6, le moteur de Safari, sur ordinateur ; pas encore sur un vrai téléphone. L'ouverture demande un instant 280 à 360 Mo de mémoire, puis 190 à 265. Le trafic de GitHub Pages (environ 100 Go par mois) couvre à peu près 1 800 téléchargements par mois.
+
+**Une deuxième version, entraînée en décembre 2026, n'a pas été retenue.** La règle était fixée d'avance : pas plus de fausses alertes, et mieux repérer. Elle repérait mieux les textes d'IA de tous genres, mais beaucoup moins ceux écrits sur le sujet d'un vrai mémoire, et signalait deux copies sincères d'étudiants étrangers sur 167. Il faudrait, pour réussir, des pages universitaires écrites par des IA récentes, et au moins trois cents copies d'étudiants étrangers d'avant 2022.
 
 **Changer de modèle** : remplacer `detecteur/modele.onnx`, puis ses seuils et son empreinte dans `detecteur-modele.js` ; les appareils voient la nouvelle empreinte et proposent de le télécharger.
 

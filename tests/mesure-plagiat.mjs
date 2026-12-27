@@ -82,7 +82,7 @@ for (const [pages, rounds] of wanted.length > 1 ? [wanted] : [[10, 160], [50, 32
       cells.set(`${x.size} ${x.share}`, [cell[0] + (here.length ? 1 : 0), cell[1] + 1, cell[2] + under]);
     }
     stray += found.filter(r => !loans.some(x => r.from[0] <= x.at && r.to[0] >= x.at)).length;
-    words += book.count;
+    words += book.words.length;
   }
   console.log(`\n${pages} pages : ${words} mots en ${rounds} textes, ${Math.round(asks / rounds)} demandes par texte, ${stray} passage(s) retrouvé(s) ailleurs ; environ ${cells.get('80 0')[1]} passages par case`);
   console.log(`  HAL reçoit ${Math.round(100 * gone / words)} % des mots ; ${told} suite(s) avec un nom, un nombre ou une adresse`);

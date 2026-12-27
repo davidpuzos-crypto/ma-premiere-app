@@ -209,6 +209,60 @@ const E = await import('../emprunts.js');
   assert.deepEqual(E.twice(R.blocksOf(doc(p(`Elle écrit : « ${A} »`))), elsewhere), [], 'une citation se reprend');
 }
 
+// ── Un résumé, des notes ─────────────────────────────────────────
+{
+  const names = d => R.blocksOf(d).map(b => [b.text.slice(0, 6), Boolean(b.brief)]);
+  assert.deepEqual(names(doc(h('Résumé'), p('Ici, un.'), h('Mots clés', 2), p('Là, deux.'), h('Introduction'), p('Puis, trois.'))), [['Résumé', true], ['Ici, u', true], ['Mots c', true], ['Là, de', true], ['Introd', false], ['Puis, ', false]]);
+  // Il finit au titre suivant, même d'un rang plus bas : un « Résumé » mieux classé que les chapitres, dans un PDF, ne les emporte pas. Et il ne dure pas
+  assert.deepEqual(names(doc(h('Résumé'), p('Ici, un.'), h('Partie 1', 2), p('Là, deux.'), h('Méthode', 2), p('Puis, trois.'))).map(x => x[1]), [true, true, false, false, false, false]);
+  assert.deepEqual(names(doc(h('Résumé'), p(), p('mot '.repeat(500)), p('mot '.repeat(300)), p('mot '.repeat(400)), p('Encore un.'))).map(x => x[1]), [true, true, true, true, false, false]);
+  assert.deepEqual(names(doc(h('Résumé'), p('mot '.repeat(1200)), p('Encore un.'))).map(x => x[1]), [true, false, false], 'un paragraphe de quatre pages n\'est pas un résumé');
+  for (const title of ['Abstract', 'Résumé de la thèse', 'Résumé en français', 'RÉSUMÉ', 'Résumé / Abstract', 'Summary', 'Résumés', 'Résumé de ma thèse', 'Résumé de mon mémoire', 'Résumé du rapport de stage', 'Résumé (250 mots)', 'Résumé substantiel en français', 'Executive summary', 'Abstract (English)', 'Résumé et mots-clés']) assert.ok(names(doc(h(title), p('Un mot.')))[1][1], title);
+  for (const title of ['Résumé des résultats', 'En résumé', 'Résumer un texte', 'Les abstracts', 'Le roman et son résumé', 'Résumé du chapitre', 'Résumé de l\'intrigue', 'Synthèse', 'Abstraction', 'Summary of findings']) assert.ok(!names(doc(h(title), p('Un mot.')))[1][1], title);
+  assert.deepEqual(R.blocksFrom([{ text: 'Abstract', kind: 'h', level: 1 }, { text: 'One.', kind: 'p' }, { text: 'Méthode', kind: 'h', level: 1 }, { text: 'Deux.', kind: 'p' }]).map(b => Boolean(b.brief)), [true, true, false, false]);
+  // Ce que dit une note se lit à sa place : l'extrait suivi d'une note qui le source n'est pas à signaler
+  const [b] = R.blocksOf(doc(p('Il pleut', note('Vasseur, 2011, p. 12.'), ' depuis hier.')));
+  assert.equal(b.text.replace(/\ufffc+/g, '¤'), 'Il pleut¤ depuis hier.');
+  assert.deepEqual(b.notes.map(([at, , text]) => [at, text]), [[8, 'Vasseur, 2011, p. 12.']]);
+}
+
+// ── Un texte copié d'un PDF : les lignes à recoller ──────────────
+{
+  const lay = (texts, kind = 'p') => { let pos = 0; return texts.map(text => { const b = { pos, text, kind }; pos += text.length + 2; return b; }); };
+  const rows = (s, n) => { const out = ['']; for (const w of s.split(' ')) { const row = out[out.length - 1]; if (`${row} ${w}`.length > n) out.push(w); else out[out.length - 1] = row ? `${row} ${w}` : w; } return out; };
+  const back = blocks => R.cutLines(blocks).map(([from, to]) => { let s = blocks[from].text; for (let k = from + 1; k <= to; k++) { const [end, head, put] = R.seam(blocks[k - 1].text, blocks[k].text); s = s.slice(0, s.length - end) + put + blocks[k].text.slice(head); } return s; });
+  const ONE = 'Le registre de la paroisse donne trois noms, dont celui de la veuve qui vendait des grains rue Haute, puis du sel quand la récolte manquait. Son frère tenait les comptes et les relisait le soir, à voix haute, devant les voisins venus se chauffer.';
+  const TWO = 'La suite est moins claire. Un second cahier, plus mince, reprend les mêmes noms dans un autre ordre et n\'en compte plus que deux, sans dire ce que le troisième est devenu.';
+  assert.deepEqual(back(lay([...rows(ONE, 70), ...rows(TWO, 70)])), [ONE, TWO]);
+  // Un numéro de page au milieu reste seul ; un titre, une liste, un cadre voisin ne se recollent pas
+  const [half, rest] = [rows(ONE, 70).slice(0, 2), rows(ONE, 70).slice(2)];
+  assert.deepEqual(R.cutLines(lay([...half, '12', ...rest, ...rows(TWO, 70)])).some(([from, to]) => from <= 2 && to >= 2), false);
+  // Un en-tête de page revient, aux chiffres près : il reste seul. Une note de bas de page, un point de liste, une sous-partie aussi
+  const THREE = 'Personne ne sait qui tenait la plume. L\'écriture change deux fois, au printemps puis à la Toussaint, et les colonnes du prix disparaissent la seconde fois, comme si l\'on avait cessé d\'y croire.';
+  assert.deepEqual(back(lay([ONE, TWO, THREE].flatMap((s, k) => [`${k + 11} Les registres d'une paroisse`, ...rows(s, 70)]))), [ONE, TWO, THREE]);
+  for (const one of ['29 Barthes le dit déjà, et bien d\'autres que lui avant cette date-là', 'a. le premier point de cette liste, qui prend toute la ligne à lui', '1.2 La méthode suivie pour lire ces registres, année après année', '➢ un point de liste venu de Word, qui prend toute la ligne à lui']) {
+    assert.ok(!back(lay([...rows(ONE, 70).slice(0, -1), 'devant les voisins venus se chauffer avec', one, ...rows(TWO, 70)])).some(s => s.includes(one) && !s.startsWith(one)), one);
+  }
+  // Un texte ordinaire, une liste, des vers : rien
+  assert.deepEqual(R.cutLines(lay([ONE, TWO, ONE, TWO, ONE, TWO, ONE])), []);
+  assert.deepEqual(R.cutLines(lay(['du pain', 'du sel', 'de la farine', 'des grains', 'un peu de lait', 'des noix', 'une chandelle'])), []);
+  assert.deepEqual(R.cutLines(lay(Array.from({ length: 12 }, (_, k) => `- le point numéro ${k} de cette liste, assez long pour faire une ligne`))), []);
+  assert.deepEqual(R.cutLines(lay(rows(ONE, 70), 'q')), [], 'une citation longue se laisse');
+  assert.deepEqual(R.cutLines([]), []);
+  // Un mot coupé perd son trait d'union ; un mot composé le garde
+  const glued = (a, b) => { const [end, head, put] = R.seam(a, b); return a.slice(0, a.length - end) + put + b.slice(head); };
+  assert.equal(glued('une longue conver-', 'sation du soir'), 'une longue conversation du soir');
+  assert.equal(glued('une longue conver\u00ad', 'sation'), 'une longue conversation');
+  assert.equal(glued('il viendra peut-', 'être demain'), 'il viendra peut-être demain');
+  assert.equal(glued('elle s\'en va, dit-', 'elle enfin'), 'elle s\'en va, dit-elle enfin');
+  assert.equal(glued('cette ligne ', ' continue'), 'cette ligne continue');
+  for (const s of ['le fonds Saint-|Aubin', 'le Royaume-|Uni', 'de 1914-|1918', 'c\'est-à-|dire', 'vis-à-|vis', 'bien au-|delà', 'les ci-|dessous nommés', 'un ci-|joint', 'son bien-|être', 'là-|bas', 'quatre-vingt-|dix', 'le centre-|ville', 'moi-|même']) assert.equal(glued(...s.split('|')), s.replace('|', ''), s);
+  for (const s of ['la moi-|tié', 'les ci-|toyens', 'individuel-|les', 'la va-|leur', 'ce-|lui', 'soi-|gner', 'il est-|imé', 'la ci-|té']) assert.equal(glued(...s.split('|')), s.replace('-|', ''), s);
+  // Le texte écrit ce mot ailleurs : il tranche
+  const words = R.lexicon(lay(['Une étude socio-économique.', 'Le bienfait et la ville-monde.']));
+  assert.deepEqual([R.seam('la socio-', 'économique', words), R.seam('un bien-', 'fait', words), R.seam('la ville-', 'monde', words), R.seam('la ville-', 'monde')].map(x => x[0]), [0, 1, 0, 1]);
+}
+
 // ── Un document à comparer ───────────────────────────────────────
 {
   const book = E.bookOf('Les rues.pdf', ['Un autre début. La ville se lit comme un livre que chacun recommence.', 'À l’école, l’œuvre d’un élève n’est jamais tout à fait finie quand sonne la cloche du soir et que les couloirs se vident.']);
@@ -226,6 +280,25 @@ const E = await import('../emprunts.js');
   assert.deepEqual(find(p('Elle écrit : « La ville se lit comme un livre que chacun recommence » (Vasseur, 2019).')), []);
   assert.deepEqual(find(p('Elle écrit : « La ville se lit comme un livre que chacun recommence ».'))[0].slice(0, 2), ['quote', 'Ces 10 mots se trouvent aussi dans « Les rues.pdf ».']);
   assert.equal(E.wordsOf('L\'été, aujourd\'hui : 12 élèves').map(x => x.w).join(' '), 'ete aujourd hui 12 eleves');
+  // Des guillemets autour de mots qui ne sont pas les siens feraient une fausse citation : ils ne se proposent que mot pour mot
+  const said = (...kids) => E.shared(R.blocksOf(doc(...kids)), book).map(r => [r.does, r.tip]);
+  const EXACT = 'La ville se lit comme un livre que chacun recommence';
+  const NEAR = 'À l\'école, l\'œuvre d\'un élève n\'est jamais tout à fait achevée quand sonne la cloche du soir et que les couloirs se vident';
+  const FAR = NEAR.replace('sonne', 'résonne').replace('couloirs', 'escaliers').replace('élève', 'enfant');
+  assert.deepEqual(said(p(`Avant tout, ${EXACT.replace('La', 'la')}, au fond.`)), [['quote', 'Si ce n\'est pas de vous, faites-en une citation.']]);
+  assert.deepEqual(said(p(`${NEAR}, dit-on.`)), [['source', 'Si ce n\'est pas de vous, ajoutez la source, et des guillemets si c\'est mot pour mot.']]);
+  // Sa source est déjà là : il ne manque que les guillemets, ou rien si les mots ont assez changé
+  assert.deepEqual(said(p(`${EXACT} (Vasseur, 2019).`)), [['quote', 'La source y est ; il manque les guillemets.']]);
+  assert.deepEqual(said(p(EXACT, note('Vasseur, 2019, p. 4.'), '.')), [['quote', 'La source y est ; il manque les guillemets.']]);
+  assert.deepEqual(said(p(`${NEAR} (Vasseur, 2019).`)), [['quote', 'La source y est. Des guillemets aussi, si c\'est mot pour mot.']]);
+  assert.deepEqual(said(p(`${FAR} (Vasseur, 2019).`)), []);
+  assert.equal(said(p(`${FAR}.`)).length, 1, 'sans source, il se dit');
+  assert.deepEqual(said(p(EXACT, note('Voir Vasseur, p. 4.'), '.')), [['quote', 'La source y est ; il manque les guillemets.']]);
+  // Un renvoi, un effectif, un pourcentage ne sont pas une source : le passage se dit, retouché ou non
+  for (const aside of ['(voir annexe 3)', '(cf. figure 2)', '(n = 26)', '(12 %)', '(Tableau 3, p. 12)', '(voir le chapitre 2)']) {
+    assert.deepEqual(said(p(`${EXACT} ${aside}.`)), [['quote', 'Si ce n\'est pas de vous, faites-en une citation.']], aside);
+    assert.equal(said(p(`${FAR} ${aside}.`)).length, 1, aside);
+  }
   // Un passage retouché se reconnaît à ses suites de quatre mots, dans le même ordre ; quelques mots communs, épars, n'en sont pas un
   const WELL = 'Les bateliers attendaient la crue depuis trois semaines, assis sur les marches du port, sans parler du prix de la farine ni des nouvelles que rapportaient les colporteurs venus de la montagne.';
   const deep = E.bookOf('Le port', [`Autre chose avant. ${WELL} Autre chose après.`]);
