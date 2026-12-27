@@ -1853,6 +1853,19 @@ console.log('core.js : écrit, retravaillé, coupé OK');
   // Mêmes lettres, un mot de moins (« aujourd hui » corrigé en « aujourd'hui ») : un mot coupé, rien de retravaillé
   d = P.comparePrints(doc(['Il pleut aujourd hui sur le pont.', base[0]]), doc(['Il pleut aujourd\'hui sur le pont.', base[0]]));
   assert.deepEqual([d.written, d.reworked, d.cut, d.kept], [0, 0, 1, 16]);
+  // On finit d'écrire un paragraphe : à la lecture d'avant, sa dernière phrase n'avait pas de point, et un mot à moitié tapé. Elle a gardé
+  // ses mots, la suite est écrite : rien de retravaillé. Il suffit des empreintes de la lecture d'avant, telles qu'elles reviennent de l'appareil
+  const begun = parted([[base[0], 0], ['Les ponts suspendus apparaiss', 0], [base[1], 0]]);
+  const ended = [[base[0], 0], ['Les ponts suspendus apparaissent en France vers 1820. Marc Seguin en construit un.', 0], [base[1], 0]];
+  for (const b of [parted(ended), P.pickPrints(parted(ended), [-1, 0]), P.joinPrints(P.pickPrints(parted(ended), [-1, 0]), parted([]))]) {
+    d = P.comparePrints(structuredClone(begun), b);
+    assert.deepEqual([d.written, d.reworked, d.cut, d.kept], [9, 0, 0, 24]);
+    assert.deepEqual(d.parts.get(0), { written: 9, reworked: 0, cut: 0 });
+  }
+  // Reprise en son milieu, elle est bien retravaillée ; et ses lettres ne se gardent pas avec les empreintes
+  d = P.comparePrints(begun, parted([ended[0], ['Les grands ponts suspendus apparaissent en France.', 0], ended[2]]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [3, 4, 0]);
+  assert.deepEqual(Object.keys(structuredClone(begun)), ['h', 'w', 'seg']);
   // Identifiant d'un jeu d'empreintes : stable, sensible au contenu
   assert.equal(P.printsId(a), P.printsId(doc(base)));
   assert.notEqual(P.printsId(a), P.printsId(doc(base.slice(1))));
