@@ -4566,8 +4566,9 @@ function typePages(leaf, rawVal) {
   const t = _typing;
   const x = readLength(rawVal) || { pages: 0 };
   t.plus = !!x.unit && x.unit !== 'pages' && x.pages <= t.v;
-  const pages = t.plus ? tenth(t.v + x.pages) : x.pages;
+  const pages = manyOn(leaf, t.v, rawVal) ? t.v : t.plus ? tenth(t.v + x.pages) : x.pages;
   if (pages < floor) floorToast(floor);
+  if (Math.max(floor, pages) === old) return;
   obj.writtenPages = Math.max(floor, pages);
   noteManualPages(leaf, obj.writtenPages - old);
   const net = tenth(obj.writtenPages - t.v);
@@ -4602,8 +4603,9 @@ function pagesDone(leafId) {
   _typing = null;
   const leaf = leafById(leafId);
   if (!leaf || !t || t.id !== leafId || t.day !== todayKey()) return;
+  const many = manyOn(leaf, t.v, document.getElementById('win-' + leafId).value);
+  if (many) { askMany(leaf, t.v, many); return; }
   const net = tenth(leafPages(leaf) - t.v);
-  if (net > MANY && askMany(leaf, t.v, net)) return;
   const lot = !inSetup() && net >= Math.max(5, 3 * ((_lastForecast && _lastForecast.dailyGoal) || 1));
   if (t.plus && net > 0 && !lot) { saidMore(leaf, net, !inSetup()); return; }
   if (inSetup()) return;
@@ -4649,15 +4651,15 @@ function askWords(raw, then, usual = 0) {
   ]);
   return !!n;
 }
-/**
- * La même question sur une ligne du plan, avec celle du jour. La ligne s'enregistre pendant la frappe : elle reprend d'abord ce qu'elle avait (was), et
- * c'est la réponse qui compte. Le jour où l'on crée son plan, on y note des chapitres déjà écrits : on ne s'étonne que bien au-delà de ce qui est prévu.
- */
-function askMany(leaf, was, net) {
+/** Un tel nombre sur une ligne du plan, qui avait was pages. Le jour où l'on crée son plan, on y note des chapitres déjà écrits : on ne s'étonne que bien au-delà de ce qui est prévu. */
+function manyOn(leaf, was, raw) {
+  const n = manyTyped(raw, MANY + was);
+  return inSetup() && n <= 2 * ((leaf.ss || leaf.ch).targetPages || 0) ? 0 : n;
+}
+/** La même question sur une ligne du plan, avec celle du jour. Une ligne s'enregistre pendant la frappe ; celle-ci garde ce qu'elle avait (was) jusqu'à la réponse. */
+function askMany(leaf, was, n) {
   const set = inSetup();
-  const n = manyTyped(document.getElementById('win-' + leaf.id).value);
-  if (!n || (set && n <= 2 * ((leaf.ss || leaf.ch).targetPages || 0))) return false;
-  applyDelta(leaf, -net, !set);
+  const net = tenth(n - was);
   const add = (p, count) => () => { const l = leafById(leaf.id); if (l) addPage(l, p, count); };
   const words = pagesTyped(`${n} mots`);
   const more = words <= was;                // la partie en a déjà autant, ou davantage : ces mots s'y ajoutent
@@ -4665,7 +4667,6 @@ function askMany(leaf, was, net) {
     ...(set ? [{ label: `${fmt1(n)} pages`, fn: () => add(net, false) }] : [{ label: 'Aujourd\'hui', fn: () => add(net, true) }, { label: 'Avant', fn: () => add(net, false) }]),
     { label: `Ce sont ${fmt1(n)} mots${more ? ' de plus' : ''}`, sub: asWords(n), fn: () => add(more ? words : tenth(words - was), !set) },
   ]);
-  return true;
 }
 
 function askMore(leafId, n) {

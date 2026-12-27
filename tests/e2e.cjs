@@ -16715,10 +16715,13 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await toastSeen(page, /^\+0,9\spage notée/);
     assert.deepEqual(await facts(), [[6.9, 12, 0], 0.9, 2]);
 
-    // 2. Une ligne du plan, avec l'unité puis sans : le nombre s'y enregistre en le tapant, il se retire avant de demander
+    // 2. Une ligne du plan, avec l'unité puis sans. Elle s'enregistre pendant la frappe, sauf ce nombre-là : il attend la réponse, même si la page se ferme avant
     await type('c1', '3200 mots');
     assert.deepEqual([await page.isVisible('#whenModal'), await facts()], [false, [[7.4, 12, 0], 1.4, 2]]);
-    await type('c3', '400');
+    await page.tap('#win-c3');
+    await page.keyboard.type('400');
+    assert.deepEqual(await facts(), [[7.4, 12, 0], 1.4, 2]);
+    await page.keyboard.press('Enter');
     assert.deepEqual(await asked(), ['Quand avez-vous écrit ces 400 pages ?', ['Aujourd\'hui', 'Avant', 'Ce sont 400 motsenviron 0,9 page']]);
     await page.keyboard.press('Escape');
     assert.deepEqual([await facts(), await page.inputValue('#win-c3')], [[[7.4, 12, 0], 1.4, 2], '0']);
