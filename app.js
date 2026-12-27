@@ -31,6 +31,7 @@
      work.js     le type d'écrit (thèse, mémoire, rapport, livre) : mots, activités, modèles de plan
      methodes.js les méthodes d'écriture : ce qui coince, trois façons de s'y prendre, ce qu'on en sait, des liens
      promo.js    la promo : la page (fil, salles, membres, fiches, modération)
+     portraits.js  la photo d'un membre : la lire, l'enregistrer, la cadrer
      social.js   le moteur du fil (publications, réactions, réponses, abonnements, salons)
      ensemble.js écrire à plusieurs : la fenêtre « Salons d'écriture », entrer et partir, les rendez-vous, qui est en ligne
      salle.js    un salon, une fois dedans : le chrono commun, l'objectif de chaque personne, la fin et sa suite
@@ -138,7 +139,7 @@ window.__jdbVersion = APP_VERSION;
     sessionStorage.setItem('jdb_heal', String(n + 1));
   } catch { return; }
   window.__jdbHealing = true;
-  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'cameras.js', 'visages.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'stylo.js', 'fusion.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'remplacer.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js', 'relire.js', 'relecture.js', 'relecture-fr.js', 'emprunts.js', 'plagiat.js', 'detecteur-ecran.js', 'detecteur.js', 'decoupe.js', 'detecteur-modele.js', 'detecteur-jetons.js', 'detecteur-ouvrier.js', 'trace.js'];
+  const files = ['./', 'style.css', 'app.js', 'core.js', 'defis.js', 'chrono.js', 'ecran.js', 'projets.js', 'groupes.js', 'commun.js', 'partage.js', 'equipe.js', 'outline.js', 'humour.js', 'phrases.js', 'visuals.js', 'work.js', 'promo.js', 'portraits.js', 'social.js', 'ensemble.js', 'salle.js', 'salons.js', 'cameras.js', 'visages.js', 'methodes.js', 'docx.js', 'pages.js', 'zip.js', 'pdfdoc.js', 'pdfread.js', 'links.js', 'formats.js', 'prints.js', 'write.js', 'write.css', 'leaves.js', 'polices.css', 'schema.js', 'toolbar.js', 'footnotes.js', 'figures.js', 'tables.js', 'paste.js', 'paper.js', 'texts.js', 'stylo.js', 'fusion.js', 'images.js', 'vendor/prosemirror/pm.js', 'live.js', 'agenda.js', 'rendu.js', 'plan.js', 'planedit.js', 'parties.js', 'passages.js', 'remplacer.js', 'ics.js', 'cites.js', 'sources.js', 'bib.js', 'cite-worker.js', 'zotero.js', 'citer.js', 'relire.js', 'relecture.js', 'relecture-fr.js', 'emprunts.js', 'plagiat.js', 'detecteur-ecran.js', 'detecteur.js', 'decoupe.js', 'detecteur-modele.js', 'detecteur-jetons.js', 'detecteur-ouvrier.js', 'trace.js'];
   Promise.all(files.map(u => fetch(u, { cache: 'reload' }).catch(() => {}))).then(() => location.reload());
   throw new Error('Mise à jour en cours : la page va se recharger.');
 })();

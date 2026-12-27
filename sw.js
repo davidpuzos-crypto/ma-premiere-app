@@ -46,6 +46,7 @@ const ASSETS_TO_CACHE = [
   './live.js',
   './work.js',
   './promo.js',
+  './portraits.js',
   './social.js',
   './ensemble.js',
   './salons.js', './salle.js',

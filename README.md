@@ -142,6 +142,7 @@ On passe de l'une à l'autre là où l'on en a besoin : un chapitre du plan ouvr
 | `humour.js` | Quelle phrase dire, à qui et quel jour : l'étape où l'on en est, le tirage sans répétition (pur et testé) |
 | `visuals.js` | Dessins générés à partir des données : étagère, plante, cases de la semaine, barres des dernières semaines (pur et testé) |
 | `promo.js` | La promo à l'écran : fil, discussions, fiches, membres, charte, modération |
+| `portraits.js` | La photo d'un membre : la choisir, la cadrer au doigt, la réduire sur l'appareil, l'enregistrer avec sa fiche, la montrer partout où son visage paraît |
 | `ensemble.js` | Les salons d'écriture à l'écran : la fenêtre « Salons d'écriture », entrer et partir, les rendez-vous, l'invitation, les cartes du fil, les lignes du tableau de bord, les annonces |
 | `salle.js` | Un salon, une fois dedans : le chrono commun, l'objectif de chaque personne, qui est là, la discussion repliée, la fin et sa suite. Ne connaît qu'un chemin dans la base : une salle qui vivrait ailleurs que dans une publication n'aurait qu'à donner le sien |
 | `cameras.js` | « Se voir travailler », à l'écran : la ligne d'un salon et les images, la première fenêtre, l'aperçu, le témoin quand on écrit ailleurs (chargé en entrant dans un salon) |
@@ -517,6 +518,7 @@ Le compte inscrit dans `admins` voit un bouton « Modération » dans la promo :
 | `courses/{code}` | Un cours, et la fiche des groupes qui s'y rattachent. Rien ne s'en sert encore à l'écran | tout le monde par le lien ; les fiches, qui a créé le cours et le groupe concerné | qui l'a créé ; un groupe, pour sa fiche |
 | `users/{uid}/social/…` | Abonnements, membres masqués, ce qui a déjà été vu, où l'on a répondu et réagi, et les choix « pour moi » ou « en ligne » (un autre appareil les relit avant de republier la fiche) | la personne | la personne |
 | `profiles/{uid}` | La fiche publique de la promo | tout le monde par le lien, la liste pour les personnes connectées | la personne |
+| `portraits/{uid}` | La photo d'un membre, s'il en met une : un JPEG carré de 256 pixels, redessiné sur son appareil (sans le lieu ni la date du fichier). Sa fiche n'en porte que le numéro, pour ne la relire que si elle change | personnes connectées, une à la fois | la personne ; la modération peut l'effacer |
 | `profiles/{uid}/cheers/{from}` | Un encouragement reçu | personnes connectées | celle qui encourage |
 | `profiles/{uid}/followers/{from}` | Un abonnement reçu | personnes connectées | celle qui s'abonne |
 | `profiles/{uid}/meta/rate` | Le compteur de rythme, contre les abus | la personne | la personne |
