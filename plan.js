@@ -402,8 +402,13 @@ export function paste(chapters, more, ctx) {
   const state = () => JSON.stringify(rows(chapters));
   const [was, before] = [totalOf(chapters), state()];
   const bare = leavesIn(chapters).every(({ x, ch }) => !(x.writtenPages > 0 || x.docKey || ch.docKey || ctx.keeps(x.id)));
+  // Chaque titre doit se retrouver sur une ligne à lui, ou en tenir plusieurs à lui seul (tout le plan collé, la première fois, sur une seule ligne)
   const text = ` ${normalizeFull(rows(more).map(r => r.title).join(' '))} `;
-  const there = (list, x) => (bare ? text.includes(` ${normalizeTitle(x.title)} `) : at(list, x) >= 0);
+  const lines = new Set(rows(more).map(r => normalizeTitle(r.title)));
+  const spans = x => rows(more).filter(r => ` ${normalizeFull(x.title)} `.includes(` ${normalizeFull(r.title)} `)).length > 1;
+  const there = (list, x) => (bare ? lines.has(normalizeTitle(x.title)) || (text.includes(` ${normalizeTitle(x.title)} `) && spans(x)) : at(list, x) >= 0);
+  const had = leavesIn(chapters).map(l => l.x.id);
+  const unset = chapters.every(ch => ch.autoT && !ch.subsections.length);                           // personne n'a choisi de longueur : rien à tenir
   const kids = ch => (more[at(more, ch)] || ch).subsections;                                       // ce que le collage met dans ce chapitre
   const whole = chapters.length > 0 && chapters.every(ch => there(more, ch) && ch.subsections.every(s => there(kids(ch), s)));
   const { moves, pass, fresh } = graft(chapters, more);
@@ -432,7 +437,10 @@ export function paste(chapters, more, ctx) {
     if (!isNew) setTarget(chapters, mine.id, n);
     held.push(mine.id, ...(mine.subsections || []).map(s => s.id));
   }
-  if (bare && was > 0) {
+  // Le même plan, recollé ou mieux rangé, garde son total. Mais des parties en plus s'y ajoutent : les pages choisies à la main ne bougent pas
+  // pour elles, et le message dit le nouveau total
+  const more2 = fresh.length > 0 && had.every(id => find(chapters, id));
+  if (bare && was > 0 && !unset && !more2) {
     const [given, rest] = [true, false].map(v => leavesIn(chapters).filter(l => held.includes(l.x.id) === v));
     if (rest.length) fitTotal(chapters, Math.max(was, given.reduce((n, l) => n + l.x.targetPages, rest.length)), held);
   }

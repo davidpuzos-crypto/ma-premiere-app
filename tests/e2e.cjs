@@ -7575,13 +7575,16 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // 1. 184 pages visées : le texte de plus prend sa part sur ce qui reste à écrire, et le message propose de viser plus
     assert.equal(await fresh(page, 'Épilogue'), 92, 'le nombre proposé est celui qu\'il aura');
-    await toastSeen(page, /^«\sÉpilogue\s» est maintenant dans votre plan\. Votre objectif reste 184\spages\./);
+    await toastSeen(page, /^«\sÉpilogue\s» est maintenant dans votre plan\. Votre objectif reste 184\spages, vos autres parties en prévoient un peu moins\./);
     await page.screenshot({ path: path.join(SHOTS, 'editeur-nouveau-texte.png') });
     assert.deepEqual(await sizes(page, uid), [184, 92, 92]);
     await page.click('.toast .toast-act:text-is("Viser 276 pages")');
     assert.deepEqual(await sizes(page, uid), [276, 184, 92], 'un oui, et il s\'ajoute au reste');
-    // Un nombre qu'on tape est gardé
+    // Un nombre qu'on tape est gardé, et les autres parties aussi : l'objectif monte, le message le dit et propose de le garder
     await fresh(page, 'Annexes', 6);
+    await toastSeen(page, /^«\sAnnexes\s» est maintenant dans votre plan\. Votre objectif passe de 276 à 282\spages\./);
+    assert.deepEqual(await sizes(page, uid), [282, 184, 92, 6]);
+    await page.click('.toast .toast-act:text-is("Garder 276 pages")');
     assert.deepEqual(await sizes(page, uid), [276, 180, 90, 6]);
     assert.deepEqual(page._errors, []);
     await ctx.close();
@@ -18669,7 +18672,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await toastSeen(page, /^Le plan collé a pris la place du vôtre\./);
     await page.tap('.toast:has-text("Le plan collé a pris la place du vôtre") button:has-text("Annuler")');
     assert.deepEqual(peShape(await last()), peShape(doc));
-    // 3. Au tableau de bord, pareil. D'autres chapitres s'ajoutent sans changer le total : rien n'est encore écrit
+    // 3. Au tableau de bord, pareil. D'autres chapitres s'ajoutent avec leurs pages, le message le dit, et les autres gardent les leurs
     const drop = text => page.evaluate(t => {
       const dt = new DataTransfer();
       dt.setData('text/plain', t);
@@ -18677,10 +18680,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     }, text);
     await drop(lines.join('\n'));
     assert.deepEqual([names(d = await last()), target(d)], [lines, 25]);
+    const had = d.chapters.map(c => c.targetPages);
     await drop('Bilan\nRemerciements au tuteur');
     d = await last();
-    assert.deepEqual([d.chapters.length, target(d)], [8, 25]);
-    assert.ok((await toasts(page)).some(t => /^2 chapitres ajoutés\.\s*(Annuler)?$/.test(t.replace(/\s+/g, ' ').trim())), (await toasts(page)).join(' | '));
+    assert.deepEqual([d.chapters.length, lines.map(t => d.chapters.find(c => c.title === t).targetPages)], [8, had]);
+    assert.ok(target(d) > 25);
+    assert.ok((await toasts(page)).some(t => /^2 chapitres ajoutés\. \d+ pages de plus au plan, \d+ en tout\.\s*(Annuler)?$/.test(t.replace(/\s+/g, ' ').trim())), (await toasts(page)).join(' | '));
     // 4. Des pages écrites : l'ordre est celui du collage, chaque partie garde les siennes, et le total ne grandit que de ce qui arrive
     const mine = d.chapters.find(c => c.title === 'II Mes missions');
     await page.fill(`#win-${mine.id}`, '2');

@@ -1032,17 +1032,6 @@ export function bestWeek(state) {
   return best;
 }
 
-/** Le rythme est-il établi ? Quatre semaines de suivi, et une douzaine de pages en mémoire : une seule page n'y change plus grand-chose. */
-export const steadyPace = p => p.basis === 'recent' && p.tracked >= 28 && p.pages >= 12;
-/**
- * Cette fin estimée tient-elle ? Oui avec un rythme établi, ou pris sur douze semaines. Avant, il faut cinq pages et une fin à moins d'un an : au
- * début, deux pages de plus la ramènent de 2032 à 2029, et ce n'est pas une date.
- */
-export function endHolds(state, p, written, today, end) {
-  const [weeks, pages] = p.basis === 'average' ? [diffDays(state.startDate, today) / 7, written] : [p.weeks, p.pages];
-  return steadyPace(p) || weeks > PACE_WEEKS - 0.01 || (pages >= 5 && diffDays(today, end) < 365);
-}
-
 /**
  * Tableau de bord prévisionnel : date de fin estimée, rythme requis pour tenir l'échéance, objectif du jour ; et de quoi donner
  * envie d'écrire :
@@ -1061,8 +1050,7 @@ export function endHolds(state, p, written, today, end) {
  *   margin       jours d'avance (positif) ou de retard sur la fin de rédaction visée
  *   slack, late  les mêmes sur l'échéance elle-même : c'est ce qu'on dit à l'écran, où les deux dates se lisent côte à côte
  *   status       'none' pas de date · 'done' · 'overdue' · 'nopace' pas encore de rythme · 'ontrack' · 'behind'
- * Sans assez de recul (pace.basis 'early'), il n'y a ni date de fin, ni rythme : seulement ce qu'il faut tenir. Avec un rythme encore jeune,
- * la date attend de tenir (endHolds) : projectedEnd, margin et slack valent null. roughEnd la garde, pour le calcul d'un groupe.
+ * Sans assez de recul (pace.basis 'early'), il n'y a ni date de fin, ni rythme : seulement ce qu'il faut tenir.
  *   pause        la période sans rédaction en cours aujourd'hui ({ from, to, kind }), ou null
  */
 export function forecast(state, totals, today) {
@@ -1075,7 +1063,7 @@ export function forecast(state, totals, today) {
     deadline: state.deadline || null,
     writingEnd: null, daysLeft: null, writingDaysLeft: null,
     morning: remaining, perWritingDay: null, perWeek: null, need: null,
-    projectedEnd: null, roughEnd: null, status: 'none', margin: null, slack: null, late: false, proof: 0,
+    projectedEnd: null, status: 'none', margin: null, slack: null, late: false, proof: 0,
     dailyGoal: 1, goalIsAuto: true,
     velocity: 0, trend: null, gainToday: 0, gainPerPage: null, toKeep: 0, missing: 0,
     pause: pauseOn(state.pauses, today),
@@ -1137,9 +1125,6 @@ export function forecast(state, totals, today) {
       }
     }
   }
-  // Une date qui ne tient pas encore ne se montre pas, ni l'avance qu'on y lirait ; le rythme et ce qu'il en faut se comparent sans elle
-  res.roughEnd = res.projectedEnd;
-  if (res.projectedEnd && !endHolds(state, p, written, today, res.projectedEnd)) Object.assign(res, { projectedEnd: null, margin: null, slack: null, gainToday: 0, gainPerPage: null });
   if (Number(state.dailyGoal) > 0) {
     res.dailyGoal = Number(state.dailyGoal);
     res.goalIsAuto = false;

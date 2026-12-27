@@ -166,11 +166,15 @@ export function createWatch({ at, text, sig, syncedSig = null, wpp = 300, seen =
   const cur = textPrints(text);
   const same = !!syncedSig && syncedSig === sig;
   const words = printWords(cur);
-  const mine = seen && seen.at > 0 && seen.at <= at && (seen.sig === sig || (seen.of === syncedSig && seen.n > Math.abs(words - seen.words)));
+  const kept = seen && seen.at > 0 && seen.at <= at;
+  const near = !!kept && seen.sig !== sig && seen.of === syncedSig && seen.n > Math.abs(words - seen.words);
+  const mine = kept && (seen.sig === sig || near);
   const w = {
     cur, sig, words, wpp: wpp > 0 ? wpp : 300,
     lastPollAt: at, fails: 0, armedUntil: 0, cost: 0, freshAt: at,
     changedAt: mine ? seen.at : 0,   // dernier changement vu de ce texte
+    // Le texte a encore changé depuis, sans qu'on l'ait vu : ce jour-là ne tient que si la relecture n'y trouve pas plus de travail (en mots)
+    most: near ? 2 * seen.n : 0,
     // Ce qui attendait quand un autre jour a commencé : { at (dernier changement vu la veille), n (mots) } ; due : quand relire le document pour cela
     eve: null, due: 0,
     // Le texte de la dernière relecture complète (inconnu tant qu'elle n'a pas eu lieu sur cet appareil)
@@ -232,7 +236,7 @@ export function feed(w, { at, text, sig, ms = 0 }) {
     // appareil a peut-être déjà compté ces mots : on laisse au compte le temps d'arriver
     Object.assign(w, {
       pending: w.synced ? pick(measure(w, w.synced, cur, at, false)) : ZERO(),
-      changedAt: at, cur, sig, words: printWords(cur), lastPollAt: at,
+      changedAt: at, most: 0, cur, sig, words: printWords(cur), lastPollAt: at,
     });
     return { changed: true, closed };
   }
@@ -253,6 +257,7 @@ export function feed(w, { at, text, sig, ms = 0 }) {
   s.lastChangeAt = at;
   s.changes++;
   w.changedAt = at;
+  w.most = 0;
   w.cur = cur;
   w.sig = sig;
   w.words = printWords(cur);

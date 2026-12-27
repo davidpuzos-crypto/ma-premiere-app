@@ -81,7 +81,7 @@ import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestor
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   nthWritingDay, pagesOn, hasNotes, streak,
-  forecast, steadyPace, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, sideSections, afterSources, titleScore, clamp, distribute,
+  forecast, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, sideSections, afterSources, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, sayDate, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
@@ -2265,6 +2265,11 @@ const pageWord = n => plural(Math.round(n * 10) / 10, 'page', 'pages');
 const writtenLabel = n => (Math.round(n * 10) / 10 >= 2 ? 'pages rédigées' : 'page rédigée');
 const writtenWords = n => `${fmt1(n)} ${writtenLabel(n)}`;
 
+/* Tant que le rythme repose sur peu de pages (suivi de moins de quatre semaines, ou moins d'une douzaine de pages
+   en mémoire), une seule page déplace la date de plusieurs mois : on l'affiche, mais on ne chiffre pas encore ce
+   que « rapporte » une page. */
+const steadyPace = p => p.basis === 'recent' && p.tracked >= 28 && p.pages >= 12;
+
 /** Le jour où le rythme de la personne remplacera l'hypothèse : « lundi 11 janvier », ou « dès vos premières pages ». */
 function ownPaceWhen(p) {
   if (!state.trackedSince) return 'après deux semaines de suivi';
@@ -2305,7 +2310,7 @@ const shiftWords = (was, now, how) => paceShift(was, now, state.writingDays.leng
 function verdictOf(fc) {
   if (fc.status === 'done') return state.deadline < todayKey() ? null : { cls: 'ok', text: state.group && Groupe.leaves(state.chapters).every(l => l.review === 'ok') ? 'tout est relu' : 'place à la relecture' };
   if (fc.status === 'overdue') return { cls: 'late', text: state.deadlineMonth ? 'mois passé : à ajuster' : 'date passée : à ajuster' };
-  if (!fc.projectedEnd) return null;                                    // pas encore de date à ce rythme : rien à comparer
+  if (!fc.projectedEnd) return null;                                    // pas de date à ce rythme : rien à comparer
   if (fc.status === 'ontrack') return { cls: 'ok', text: fc.margin >= 7 ? `${spanWords(fc.slack)} d'avance` : 'dans les temps' };
   if (fc.status === 'behind' && !fc.late) return { cls: 'warn', text: fc.slack >= 7 ? `à temps, avec ${spanWords(fc.slack)} pour relire` : 'à temps, mais tout juste' };
   return null;
@@ -2538,8 +2543,6 @@ function paceHowHTML(fc) {
     const h = diffDays(today, fc.projectedEnd);
     const span = h < 21 ? 'à quelques jours près' : monthSpan(addDays(today, Math.round(h * (1 - END_MARGIN))), addDays(today, Math.round(h * (1 + END_MARGIN))));
     out.push(`C'est un pronostic, pas une promesse : comptez un tiers de marge, en plus ou en moins. Ici, ${span}.`);
-  } else if (v > 0 && fc.status !== 'done') {
-    out.push('La <b>date</b> de fin s\'affichera après quelques bonnes semaines : pour l\'instant, une seule page la ferait trop bouger.');
   }
   if (fc.writingEnd && fc.status !== 'done') {
     out.push(`<b>À tenir</b> : ${lastDays(fc) ? 'ce qui reste à écrire, pour finir' : 'le rythme pour écrire la dernière page'} le ${fmtDateShort(fc.writingEnd)}${fc.proof > 0 ? ` et garder ${spanWords(fc.proof)} pour relire avant ${W().dl.the}. Ce temps se règle avec « Modifier », à côté de la date` : ''}.`);
@@ -6305,7 +6308,7 @@ function buildDocxModel(res, file, handle, extra = {}) {
     level: known ? (known.level || 'legacy') : 'auto',
     // scope : la partie du plan que ce fichier est à lui seul ; whole : il est tout le texte, ce qui était noté ailleurs n'y est plus compté
     scope: '', whole: false, keep: true, newTitle: '', rows: [], totalTarget: 0, out: null, delta: 0,
-    count: false, clean: false, replace: false, suggest: false, review: _forceReview.delete(key) || !!extra.review, quiet: !!extra.quiet, day: extra.day || null,
+    count: false, clean: false, replace: false, suggest: false, review: _forceReview.delete(key) || !!extra.review, quiet: !!extra.quiet, most: extra.most || 0, day: extra.day || null,
     // Dans un groupe : ce qu'il savait de ce document quand la lecture a commencé (applyShared), et si quelqu'un l'a demandée
     from: extra.from !== undefined ? extra.from : state.group ? partage.seen(_proj, key) : null, auto: !!extra.auto,
   };
@@ -7062,12 +7065,22 @@ function docxDay(m) {
   const today = todayKey();
   // Suivi en direct : le dernier changement de ce texte a été vu tel jour (le Journal était ouvert, la relecture
   // complète n'a pu se faire qu'ensuite : ordinateur refermé, onglet endormi). Ses pages vont à ce jour-là.
-  if (m.day && isDayKey(m.day) && m.day < today && m.known && isDayKey(m.known.at) && m.day >= m.known.at && diffDays(m.day, today) <= 7) return m.day;
+  if (m.day && isDayKey(m.day) && m.day < today && m.known && isDayKey(m.known.at) && m.day >= m.known.at && diffDays(m.day, today) <= 7 && dayFits(m)) return m.day;
   if (!m.saved || !m.known || !isDayKey(m.known.at)) return today;
   // D'avant la synchro précédente, la date écrite dans le fichier ne dit pas quand ce texte neuf l'a été : certains programmes ne la
   // mettent jamais à jour. Reste celle du fichier lui-même
   const d = [m.saved, m.mtime].map(t => (Number.isFinite(t) ? dayKey(new Date(t)) : '')).find(k => isDayKey(k) && k >= m.known.at);
   return d && d < today && diffDays(d, today) <= 366 ? d : today;
+}
+
+/** Le texte a changé depuis ce jour-là sans que le Journal le voie : s'il y a bien plus de travail qu'il n'en attendait alors, le reste est d'après. */
+function dayFits(m) {
+  if (!m.most) return true;
+  if (m.fits === undefined) {
+    const w = docxMeasure(m, docxPrints(m));
+    m.fits = (w ? w.written + w.reworked + w.cut : Math.abs(m.inclWords - (m.before || 0))) <= m.most;
+  }
+  return m.fits;
 }
 
 /** « d'aujourd'hui », « d'hier », « du mar. 24 nov. » */
@@ -8616,7 +8629,7 @@ async function loadLinkedFile(url, name, key) {
  * (texte seul pour Google Docs, taille du fichier sinon) : si rien n'a changé depuis la dernière synchro, on s'arrête là.
  * Renvoie le bilan, ou null si rien n'a été tenté.
  */
-async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
+async function syncRemoteDocs({ manual, only, sigs, quiet, day, most }) {
   const docs = linkEntries().filter(([k]) => !only || k === only);
   if (!docs.length || _gsyncing || !_loaded || !currentUser) return null;
   if (!manual && (isBusy() || navigator.onLine === false)) return null;
@@ -8657,7 +8670,9 @@ async function syncRemoteDocs({ manual, only, sigs, quiet, day }) {
         out.bytes += bytes || file.size || 0;
         _linkFail.delete(key);
         if (!f.gdoc && !sig && read && f.pv === 2 && read === f.sig && !_forceReview.has(key)) { out.upToDate++; continue; }
-        const m = buildDocxModel(res, file, null, { key, gdoc: f.gdoc || null, url: f.url || null, sig: read || sig, from, auto: !manual, ...(given ? { quiet, day } : {}) });
+        // Le même texte, relu sans son PDF (Google ne l'a pas donné) : les pages lues sur un PDF valent mieux qu'une estimation
+        if (f.gdoc && f.src === 'pdf' && res.pageSource !== 'pdf' && f.pv === 2 && f.sig && (read || sig) === f.sig && !_forceReview.has(key)) { out.upToDate++; continue; }
+        const m = buildDocxModel(res, file, null, { key, gdoc: f.gdoc || null, url: f.url || null, sig: read || sig, from, auto: !manual, ...(given ? { quiet, day, most } : {}) });
         if (!m.clean) out.review = m;
         else {
           const r = await applyDocx(m, true);
@@ -8938,6 +8953,7 @@ async function liveTick(force = false) {
         manual: false, only: key, sigs: { [key]: sig },
         quiet: !!w.session,                                 // pendant une séance, le bandeau raconte déjà tout
         day: pendingDate(w) ? dayKey(new Date(pendingDate(w))) : null,
+        most: w.most,
       });
       if (!mine()) return;
       const after = state.docFiles[key];
@@ -10527,18 +10543,24 @@ function writerAddChapter(title, id, first = false, auto = false, pages = 0) {
   }
   const open = noTotalYet();
   const goal = pages > 0 && !open ? Plan.totalOf(state.chapters) : 0;
+  // Le nombre proposé est sa part du total choisi : les autres lui font de la place. Un autre nombre, ou un écrit de groupe : il s'ajoute au total
+  const share = goal > 0 && !state.group && goal - leastIn(state.chapters) >= 1 && pages === nextPages();
   if (open && (auto || pages > 0)) for (const c of [ch, ...state.chapters]) c.autoT = true;
   if (auto) ch.auto = true;
   else for (const c of state.chapters) delete c.auto;        // le plan commence : celui d'avant en fait partie
   state.chapters.splice(first ? 0 : back ? back[2] : state.chapters.length, 0, ch);
   if (goal > 0) {
-    const aim = new Map(leavesOf(state.chapters).map(x => [x.id, x.targetPages || 0]));      // s'il s'ajoutait au reste
-    const more = totals().total;
-    holdTotal(state.chapters, goal, [ch.id]);
+    const aims = list => new Map(leavesOf(list).map(x => [x.id, x.targetPages || 0]));
+    const grown = totals().total;
+    const less = JSON.parse(JSON.stringify(state.chapters));
+    holdTotal(less, goal, [ch.id]);
+    const [all, held] = [aims(state.chapters), aims(less)];
+    if (share) for (const x of leavesOf(state.chapters)) x.targetPages = held.get(x.id);
     const { total } = totals();
     // Une fois le texte ouvert, sans quoi le message recouvrirait la question posée en haut de la première feuille (toast)
-    setTimeout(() => toast(`« ${trunc(t, 44)} » est maintenant dans votre plan. Votre objectif reste ${fmtInt(total)}\u00A0${pageWord(total)}.`, '',
-      { key: 'wr-new', duration: 9000, action: { label: `Viser ${fmtInt(more)} pages`, fn: () => docxAim(aim, more) } }), 700);
+    setTimeout(() => toast(`« ${trunc(t, 44)} » est maintenant dans votre plan. ${share ? `Votre objectif reste ${fmtInt(total)}\u00A0${pageWord(total)}, vos autres parties en prévoient un peu moins.`
+      : `Votre objectif passe de ${fmtInt(goal)} à ${fmtInt(total)}\u00A0${pageWord(total)}.`}`, '',
+      { key: 'wr-new', duration: 9000, action: state.group ? null : share ? { label: `Viser ${fmtInt(grown)} pages`, fn: () => docxAim(all, grown) } : { label: `Garder ${fmtInt(goal)} pages`, fn: () => docxAim(held, goal) } }), 700);
   }
   saveNow();
   writerRenderSoon();
