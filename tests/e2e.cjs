@@ -2622,7 +2622,7 @@ async function begin(page, type, way) {
     assert.deepEqual([await said(soon.page, 'paceFactSub'), await said(soon.page, 'paceNeed')], ['il en reste 6,5, à finir pour le 2 janvier 2027', '6,5 p. pour le 2 janvier 2027']);
     assert.doesNotMatch(await said(soon.page, 'paceLever'), /manque/);
     await soon.page.evaluate(() => window.openReport());
-    assert.deepEqual(await soon.page.$$eval('#bilanBody .rp-line', els => els.map(e => e.textContent.replace(/[\u00A0\u202F]/g, ' '))), ['Il reste 6,5 pages, à finir pour le 2 janvier 2027.']);
+    assert.deepEqual(await soon.page.$$eval('#bilanBody .rp-line', els => els.map(e => e.textContent.replace(/[\u00A0\u202F]/g, ' '))), ['Il reste 6,5 pages, à finir pour le 2 janvier 2027.', 'Depuis le 15 décembre : 13,5 pages écrites.']);
     assert.deepEqual(soon.page._errors, []);
     await soon.ctx.close();
 
@@ -3521,7 +3521,7 @@ async function begin(page, type, way) {
     assert.equal(await page.isVisible('#ppCharterRow'), false, 'la charte est déjà acceptée');
     await page.click('#ppMuted >> text=Réafficher');
     await page.waitForSelector('#ppMutedRow.hidden', { state: 'attached' });
-    await page.click('#promoModal >> text=Annuler');
+    await page.click('#promoModal button.btn:has-text("Annuler")');
     await page.waitForSelector(`[data-post="${ids.P3}"]`);
 
     // Supprimer ma publication
@@ -3665,7 +3665,7 @@ async function begin(page, type, way) {
     await b.page.tap(heart(b.ids.P1));
     await b.page.waitForSelector('#promoModal:not(.hidden)');
     await b.page.waitForSelector('.toast >> text=votre cœur sera posé ensuite');
-    await b.page.tap('#promoModal >> text=Annuler');
+    await b.page.tap('#promoModal button.btn:has-text("Annuler")');
     await b.page.evaluate(() => openPromoProfile());
     await b.page.waitForSelector('#promoModal:not(.hidden)');
     await b.page.tap('#ppShow [data-show="1"]');
@@ -4303,14 +4303,14 @@ async function begin(page, type, way) {
     assert.equal(await page.isVisible('#promoCharter'), false);
 
     // « Pour vous » : réactions et réponses reçues, nouvel abonnement ; lu une fois, le compteur retombe
-    assert.equal(await plain(page, '#promoBellN'), '2');
+    // Deux nouvelles pour moi, et deux signalements à lire : je m'occupe de la modération
+    assert.equal(await plain(page, '#promoBellN'), '4');
     await page.click('#promoBell');
     await page.waitForSelector('#newsModal:not(.hidden)');
     assert.match(await plain(page, '#nwList'), /Marge à gauche suit maintenant vos publications/);
     assert.match(await plain(page, '#nwList'), /2 cœurs et 1 réponse sur « Qui relit son introduction en dernier \? »/);
     assert.match(await plain(page, '#nwFoot'), /1 abonné·e/);
-    await page.waitForFunction(() => document.getElementById('promoBellN').classList.contains('hidden'));
-    assert.equal(await page.locator('.view-tab[data-view="promo"].has-news').count(), 0);
+    await page.waitForFunction(() => document.getElementById('promoBellN').textContent === '2');
     const seen = (await stored(page, `users/${uid}/social/main`)).seen;
     assert.deepEqual(seen.p[M1], { r: 2, n: 1 });
     assert.equal(seen.f, followedAt);
@@ -4332,7 +4332,7 @@ async function begin(page, type, way) {
     await page.waitForSelector('#talkModal.hidden', { state: 'attached' });
     await page.click('#promoBell');
     await page.waitForSelector('#newsModal:not(.hidden)');
-    assert.match(await plain(page, '#nwList'), /Rien de nouveau/);
+    assert.match(await plain(page, '#nwList'), /^Rien de nouveau.*2 signalements à lire$/, 'il ne reste que la modération');
     await page.click('#newsModal >> text=Fermer');
     // Je réponds chez quelqu'un d'autre ; la discussion continue sans moi : je l'apprends, et la lire suffit
     await page.evaluate(u => window.__fbStore.later(u), uid);
@@ -4355,7 +4355,7 @@ async function begin(page, type, way) {
     await page.click('#talkModal .modal-x');
     await page.click('#promoBell');
     await page.waitForSelector('#newsModal:not(.hidden)');
-    assert.match(await plain(page, '#nwList'), /Rien de nouveau/);
+    assert.match(await plain(page, '#nwList'), /^Rien de nouveau.*2 signalements à lire$/, 'il ne reste que la modération');
     await page.click('#newsModal >> text=Fermer');
 
     // Une note du journal partagée : une publication « Séance », avec les pages du jour
@@ -16231,9 +16231,9 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       await page.click('#tabPromo');
       await page.waitForSelector('#viewPromo:not(.hidden) .post');
       await check('fil');
-      // La première publication est là sans faire défiler, et le titre tient sur une ligne à côté du bouton
+      // La première publication est là sans faire défiler, et le titre tient sur une ligne à côté du bouton. À 320 px, les membres et leurs pages prennent deux lignes
       const top = await page.evaluate(() => [document.querySelector('#promoFeed .post').getBoundingClientRect().top, document.getElementById('promoTitle').getBoundingClientRect().height, document.getElementById('promoTogether').getBoundingClientRect().height].map(Math.round));
-      assert.ok(top[0] < 400 && top[1] < 48 && top[2] < 52, `${width} px : première publication à ${top[0]} px, titre ${top[1]}, bouton ${top[2]}`);
+      assert.ok(top[0] < (width < 360 ? 420 : 400) && top[1] < 48 && top[2] < 52, `${width} px : première publication à ${top[0]} px, titre ${top[1]}, bouton ${top[2]}`);
       await page.click('#promoFacts .cover-link');
       await page.waitForSelector('#paneMembers:not(.hidden)');
       await check('membres');
@@ -19064,11 +19064,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal(order(await last()), 'c4 c1 c2 c3 c5');
     await pe('undo');
     assert.deepEqual(peShape(await last()), start);
-    // … puis une sous-partie dans un autre chapitre : ce qu'il avait déjà prévu garde sa place, et le total ne bouge pas
+    // … puis une sous-partie dans un autre chapitre : rien n'y était écrit, ses pages prévues vont avec elle, et le total ne bouge pas
     await drag('#planModal [data-id="s2"] > .pe-box .pe-grip', '#planModal [data-id="c4"] > .pe-box', 1.15);
     let d = await last();
     assert.deepEqual(peShape(d).filter((_, i) => i === 1 || i === 3), [
-      ['Présentation du terrain et de ses habitants', [['Le village', 12, 3]]], ['Résultats', [['Résultats, début', 22, 0], ['Les entretiens', 8, 0]]]]);
+      ['Présentation du terrain et de ses habitants', [['Le village', 12, 3]]], ['Résultats', [['Les entretiens', 30, 0]]]]);
     assert.deepEqual([target(d), written(d)], [90, 13]);
     await pe('undo');
     assert.deepEqual(peShape(await last()), start);
@@ -21444,7 +21444,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await last();
     await page.evaluate(() => document.querySelectorAll('.toast').forEach(t => t.remove()));
     await giveBook(page, 'memoire.docx', ...book(2));
-    await toastSeen(page, /^Déjà à jour\s: rien de nouveau dans ce document\.$/, 15000);
+    await toastSeen(page, /^Déjà à jour\s: rien de nouveau dans ce document\. «\sMéthode\s», retirée de votre plan, ne compte pas\.$/, 15000);
     assert.equal(pagesOf(await last()), 'Introduction 2');
     // Fichier lié : au retour dans l'onglet, il est relu sans un mot. Le bouton le dit, une fois
     const save = async (link, ...more) => page.evaluate(async ({ b, link }) => {
@@ -21464,7 +21464,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await page.click('#tdPrimary');
     await toastSeen(page, /^Relu\. Ce qui est nouveau est dans «\sAnnexes\s», qui ne compte pas dans vos pages\.$/, 8000);
     await page.click('#tdPrimary');
-    await toastSeen(page, /^Déjà à jour\s: votre document n'a pas changé\.$/, 8000);
+    await toastSeen(page, /^Déjà à jour\s: votre document n'a pas changé\. «\sMéthode\s», retirée de votre plan, ne compte pas\.$/, 8000);
     assert.deepEqual(page._errors, []);
     await ctx.close();
   });

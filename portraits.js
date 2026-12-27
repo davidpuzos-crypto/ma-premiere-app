@@ -11,7 +11,6 @@
    Celles des autres se lisent une fois, puis viennent de la copie de l'appareil tant que leur numéro ne change pas.
    Tant que ses règles ne sont pas posées (firestore.rules), rien de tout cela ne s'affiche.
 ============================================================ */
-import { imageType } from './paper.js';
 
 export const SIDE = 256;                // en pixels : la fiche l'affiche à 96, sur un écran qui en montre trois pour un
 export const MAX_TEXT = 40000;          // la même limite que dans firestore.rules
@@ -152,6 +151,7 @@ export function createPortraits({ fs, db, uid, stampOf, shown, now = () => Date.
 /** Le fichier choisi, en image ; lève Error('img-type') si le navigateur ne sait pas le lire. */
 export async function openPhoto(file) {
   const bytes = new Uint8Array(await file.arrayBuffer());
+  const { imageType } = await import('./paper.js');      // le gros module des textes : seulement quand on choisit une photo
   const type = imageType(bytes);
   const at = URL.createObjectURL(type ? new Blob([bytes], { type }) : file);
   const img = new Image();

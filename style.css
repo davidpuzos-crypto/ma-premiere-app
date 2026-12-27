@@ -1354,10 +1354,9 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .promo-intro .link-btn { flex: none; }
 .promo-compose.open .promo-intro { display: none; }
 @media (max-width: 599px) {
-  .promo-intro { flex-wrap: wrap; padding-top: 10px; }
-  .promo-intro > span { flex: 1 1 calc(100% - 64px); }
-  .promo-intro .tp-x { align-self: flex-start; margin-top: -6px; }
-  .promo-intro .link-btn { order: 1; }
+  /* Une seule ligne : les publications restent en haut de l'écran */
+  .promo-intro { justify-content: space-between; margin: -4px 0 -12px; padding-top: 0; }
+  .promo-intro > span { display: none; }
 }
 
 /* Ma fiche : la photo, et le cadre où la placer */

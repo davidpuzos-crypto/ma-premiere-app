@@ -606,7 +606,7 @@
               </div>
               <button type="button" class="btn btn-dark" id="promoSend" onclick="postToPromo()">Publier</button>
               <p class="promo-intro hidden" id="promoIntro"><span id="promoIntroT"></span>
-                <button type="button" class="link-btn" onclick="openPromoProfile()">Me présenter</button>
+                <button type="button" class="link-btn" id="promoIntroGo" onclick="openPromoProfile()">Me présenter</button>
                 <button type="button" class="tp-x" aria-label="Ne plus le proposer" title="Ne plus le proposer" onclick="promoDo('noIntro')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button></p>
             </div>
             <button type="button" class="feed-new hidden" id="promoNew" onclick="promoDo('refresh')">Nouvelles publications&nbsp;: afficher</button>
@@ -1154,7 +1154,7 @@
     <h2 id="ppTitle">Ma fiche dans la promo</h2>
     <p class="modal-sub" id="ppSub">Les membres voient votre pseudonyme, votre type d'écrit et ce que vous remplissez ici. Jamais votre nom, votre adresse, votre sujet ni votre plan.</p>
     <div class="pp-photo hidden" id="ppPhoto">
-      <button type="button" class="post-avatar" id="ppFace" onclick="promoDo('choosePhoto')" tabindex="-1" aria-hidden="true"></button>
+      <button type="button" class="post-avatar" id="ppFace" onclick="promoDo('choosePhoto')" tabindex="-1" aria-label="Choisir une photo"></button>
       <div>
         <p class="pp-acts"><button type="button" class="btn btn-neutral btn-sm" id="ppPick" onclick="promoDo('choosePhoto')">Ajouter une photo</button>
           <button type="button" class="link-btn hidden" id="ppDrop" onclick="promoDo('dropPhoto')">Retirer</button></p>

@@ -1067,6 +1067,7 @@ export function createPromo(ctx) {
     // Ni photo ni présentation : une invitation, une fois, que l'on referme
     $('promoIntro').classList.toggle('hidden', !canWrite() || !!me.ph || !!me.bio || !!lsGet(INTRO_KEY));
     ui.setText('promoIntroT', `${portraits.open() ? 'Une photo et deux lignes sur vous' : 'Deux lignes sur vous'}\u00A0: on répond plus volontiers à quelqu'un qu'à des initiales.`);
+    ui.setText('promoIntroGo', portraits.open() ? 'Me présenter, avec ma photo' : 'Me présenter en deux lignes');
     const cheers = myCheers > 0 ? ` · ${myCheers} encouragement${myCheers > 1 ? 's' : ''} cette semaine` : '';
     el.innerHTML = `<div class="pm-top">${face(m.id, m.name)}
         <div><div class="pm-who">${esc(m.name)}</div>
