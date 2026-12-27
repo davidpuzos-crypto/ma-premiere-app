@@ -2614,6 +2614,12 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
   assert.match(html, /<sup class="appel"><a id="appel-1" href="#note-1">1<\/a><\/sup>/);
   assert.match(html, /<ol class="notes">\n<li id="note-1">La \*note\* dit &lt;b&gt;ceci&lt;\/b&gt;\./);
   assert.match(P.toHtml(book, P.LAYOUT), /^<!DOCTYPE html>\n<html lang="fr">[\s\S]*font-family:"Times New Roman"[\s\S]*line-height:1\.725[\s\S]*<\/html>\n$/);
+  // L'impression a autant de feuilles que le fichier Word : la moitié du blanc de l'interligne rendue à chaque marge, des espaces un peu plus étroites
+  const css = o => P.sheetCss({ ...P.LAYOUT, ...o }, '#x');
+  assert.match(css({}), /@page\{size:A4;margin:67\.42pt 2\.5cm\}/);
+  assert.match(css({ line: 1 }), /@page\{size:A4;margin:70\.87pt 2\.5cm\}/);          // interligne simple : rien à rendre
+  assert.match(css({}), /@media print\{#x p\{word-spacing:-0\.0357em\}/);
+  assert.ok(!css({ align: 'left' }).includes('word-spacing'));                          // un texte à gauche ne se resserre pas
 
   // Imports : Markdown (aller-retour), texte brut
   const back = P.asChapter(P.fromMarkdown(md).content);

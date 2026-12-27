@@ -29,7 +29,7 @@
    testée dans tests/core.test.mjs.
 ============================================================ */
 import { countWords } from './outline.js';
-import { layoutPages, fontOf, A4 } from './pages.js';
+import { layoutPages, fontOf, textWidth, A4 } from './pages.js';
 import { printer } from './prints.js';
 import { titleScore } from './core.js';
 import { openZip, makeZip } from './zip.js';
@@ -1211,8 +1211,13 @@ export function sheetCss(layout, scope = 'body') {
     `${scope} figcaption{margin-top:${S.figure.gap}pt;font-size:${S.caption.z}pt;line-height:${lh(S.caption.lv)}}`,
     `${scope} mark{background:#fff3a3;color:inherit}`,
     `${scope} a{color:#0b4f6c}`,
-    `@page{size:A4;margin:${L.margin}cm}`,
+    // Un navigateur met la moitié du blanc de l'interligne au-dessus de la première ligne d'une page, l'autre sous la dernière ; un traitement
+    // de texte, rien. On le rend aux marges : le texte commence et finit au même endroit, et l'impression a autant de pages que le fichier Word
+    `@page{size:A4;margin:${(L.margin * 72 / 2.54 - Math.max(0, (S.body.lv - 1) * fontOf(L.font).lh * S.body.z) / 2).toFixed(2)}pt ${L.margin}cm}`,
     `@media print{${scope} .notes .retour{display:none}}`,
+    // Word resserre les espaces d'une ligne justifiée pour y loger un mot de plus (voir breakLines, pages.js). Un navigateur ne sait que les
+    // étirer : un peu plus étroites au départ (d'un septième, mesuré sur 72 textes), elles donnent autant de lignes
+    ...(L.align === 'justify' ? [`@media print{${scope} p{word-spacing:-${(textWidth(' ', L.font, 1) / 7).toFixed(4)}em}${scope} p[class],${scope} p[style*="text-align"],${scope} td p,${scope} th p,${scope} .page-de-titre p{word-spacing:0}}`] : []),
   ].join('\n');
 }
 
