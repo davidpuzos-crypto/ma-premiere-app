@@ -17900,11 +17900,11 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     const hidden = sel => page.waitForSelector(`${sel}.hidden`, { state: 'attached' });
     const done = async () => { await page.tap('#peDone'); await hidden('#planModal'); };
 
-    // 1. Un doigt à côté du nombre le touche quand même : à gauche et sur toute la hauteur les pages écrites, après la barre les pages prévues ; loin des nombres, rien
+    // 1. Un doigt à côté du nombre le touche quand même : à gauche et un peu dessous les pages écrites, après « p. » les pages prévues ; loin des nombres, rien
     const at = async (sel, dx, dy) => { const b = await boxOf(page, `#ss-s2 ${sel}`); await page.touchscreen.tap(dx < 0 ? b.left + dx : b.right + dx, (b.top + b.bottom) / 2 + dy); return page.evaluate(() => { const e = document.activeElement, was = e.className; e.blur(); return was; }); };
     await page.$eval('#ss-s2', e => e.scrollIntoView({ block: 'center' }));
-    assert.deepEqual([await at('.pages-input', -12, 0), await at('.pages-input', -4, 20), await at('.pages-input', 4, 0), await at('.pg-unit', 8, 0), await at('.pg-unit', 60, 0)],
-      ['pages-input', 'pages-input', 'pages-input', 'target-input', '']);
+    assert.deepEqual([await at('.pages-input', -12, 0), await at('.pages-input', -4, 14), await at('.pg-unit', 8, 0), await at('.pg-unit', 60, 0)],
+      ['pages-input', 'pages-input', 'target-input', '']);
     // Seul le chapitre en cours dit sa date
     await page.tap('#ss-s2 .pages-input');
     await page.keyboard.type('9');
