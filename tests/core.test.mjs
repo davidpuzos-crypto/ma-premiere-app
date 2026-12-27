@@ -434,6 +434,8 @@ assert.deepEqual(C.settle(9, [2.3, 3.3, 3.4], [4, 3, 3], [false, true, true]), [
   assert.deepEqual(C.settle(16, [1.63, 5.52, 4.001, 4.09, 0.85], [2, 6, 3, 3, 1], [true, true, true, false, true]), [2, 6, 3, 4, 1]);
   // Du texte passé de l'un à l'autre se voit, même si le total ne change pas
   assert.deepEqual(C.settle(8, [4.4, 3.6], [3, 5], [false, false]), [4, 4]);
+  // « Procédure » comptait deux pages pour 1,1, « Analyses » arrive avec 2,8 : la page se reprend à la première, pas à celle qui vient de s'écrire
+  assert.deepEqual(C.settle(4, [1.1, 2.8], [2, 0], [true, false]), [1, 3]);
 }
 {
   let r = 5;
@@ -477,6 +479,24 @@ assert.deepEqual(C.parsePlanText('1.\tIntroduction\t3\n2.\tCadre\t9\n2.1\tNotion
   [['1. Introduction', 0, []], ['2. Cadre', 0, [['2.1 Notions', 0]]], ['3. Méthode', 0, []]]);
 assert.deepEqual(C.parsePlanText('Introduction\t10\nCadre\t40\nMéthode\t25').map(c => [c.title, c.target]), [['Introduction', 10], ['Cadre', 40], ['Méthode', 25]]);
 assert.deepEqual(C.parsePlanText('   \n'), []);
+// Un plan numéroté, tout au même bord : ce qui repart de 1 (ou de A) sous des titres qui se suivent, ce sont leurs sous-parties
+{
+  const read = t => C.parsePlanText(t).map(c => c.title + (c.subs.length ? ` [${c.subs.map(s => s.title).join(', ')}]` : '')).join(' | ');
+  const stage = 'Intro\nI Présentation de l\'entreprise\n1 historique\n2 services\nII Mes missions\n1 accueil\n2 stocks\n3 site web\nIII Analyse\nConclusion\nAnnexes';
+  assert.equal(read(stage), 'Intro | I Présentation de l\'entreprise [1 historique, 2 services] | II Mes missions [1 accueil, 2 stocks, 3 site web] | III Analyse | Conclusion | Annexes');
+  for (const sign of ['.', ')', ' -', '/', '°']) assert.deepEqual(C.parsePlanText(stage.replace(/^([IVX]+|\d)(?= )/gm, `$1${sign}`)).map(c => c.subs.length), [0, 2, 3, 0, 0, 0], `« I${sign} »`);
+  assert.equal(read('A. Cadre\n1. Lois\n2. Usages\nB. Terrain (30 p.)\n1. Lieux'), 'A. Cadre [1. Lois, 2. Usages] | B. Terrain [1. Lieux]');
+  assert.equal(read('Introduction\n1. Contexte\nI. Droit\n1. Lois\nII. Pratique'), 'Introduction [1. Contexte] | I. Droit [1. Lois] | II. Pratique');
+  // Trois étages : le troisième est trop fin pour le suivi, comme 1.2.1
+  assert.equal(read('I. Droit\nA. Lois\n1. Code\n2. Décret\nB. Usages\nII. Pratique\nA. Lieux\nB. Temps\nC. Gestes\nConclusion'), 'I. Droit [A. Lois, B. Usages] | II. Pratique [A. Lieux, B. Temps, C. Gestes] | Conclusion');
+  // Rien de cela : tout reste au même étage
+  for (const flat of ['1 Intro\n2 Méthode\n3 Résultats', 'La guerre de 14 18\nLes 3 mousquetaires', 'I. Droit\n1. Lois\n2. Usages\nII. Pratique\n3. Lieux', 'I. Droit\nII. Pratique\nA. Questionnaire\nB. Grille',
+    '1. Droit\n2. Pratique\nA. Questionnaire\nB. Grille', 'I. Droit\n1. Lois\n2. Usages', 'A la campagne\n1 an plus tard\nL\'hiver', '1. Avant\nI. Droit\n1. Lois\nII. Pratique']) {
+    assert.equal(read(flat), flat.replace(/\n/g, ' | '));
+  }
+  // Un retrait dit déjà les étages : il fait foi
+  assert.equal(read('I. Droit\n  A. Lois\n  B. Usages\nII. Pratique\n  1. Lieux'), 'I. Droit [A. Lois, B. Usages] | II. Pratique [1. Lieux]');
+}
 console.log('core.js : plan saisi OK');
 
 /* ============================================================
@@ -531,6 +551,7 @@ const sumWords = o => o.front + o.chapters.reduce((s, c) => s + c.words, 0);
   assert.deepEqual(titles(o), ['Introduction générale', 'Chapitre 1 : Le sol', 'Chapitre 2 : Les piles', 'PARTIE II. Le tablier', 'Chapitre 3 : Les câbles', 'Conclusion générale', 'Bibliographie']);
   assert.equal(o.chapters[1].ownWords, 160, 'courte ouverture de partie comptée avec son premier chapitre');
   assert.equal(o.chapters[3].words, 450, 'longue ouverture de partie : une ligne à elle');
+  assert.deepEqual(o.chapters.map(c => c.label).filter(Boolean), ['PARTIE II. Le tablier, introduction'], 'elle ne porte pas au plan le nom de la partie entière');
   assert.equal(o.chapters[3].children.length, 0);
   assert.deepEqual(o.chapters[1].children.map(c => c.title), ['Géologie', 'Sondages']);
   assert.equal(sumWords(o), s.reduce((a, x) => a + x.words, 0));
@@ -887,6 +908,11 @@ console.log('core.js : périodes, joker OK');
   assert.ok(P.textWidth('Bonjour', 'Une Police Inconnue', 11) > 20, 'une police inconnue reste mesurable');
   assert.ok(P.textWidth('Bonjour', 'Arial Narrow', 11) < P.textWidth('Bonjour', 'Arial', 11));
   assert.ok(P.fontOf('Verdana').avg > P.fontOf('Times New Roman').avg, 'Verdana chasse plus que Times');
+  // OpenDyslexic, telle que la donnent les fichiers livrés avec le site : cette phrase fait 125,4 cadratins (134,1 en gras), et une ligne 1,82 corps
+  const DYS = 'La recherche avance par petites touches, et chaque journée de travail ajoute quelques lignes à un texte qui finit par prendre forme sous les yeux de celle ou celui qui l’écrit.';
+  near(P.textWidth(DYS, 'OpenDyslexic', 1), 125.4, 2.5, 'OpenDyslexic, chasse');
+  near(P.textWidth(DYS, 'OpenDyslexic', 1, true), 134.1, 2.7, 'OpenDyslexic, chasse du gras');
+  near(P.fontOf('OpenDyslexic').lh, 1.82, 0.005, 'OpenDyslexic, hauteur de ligne');
 
   // Lignes : un paragraphe de Times 12 à interligne 1,5 sur une colonne de 453,5 pt (A4, marges 2,5 cm)
   const SENT = 'La construction des ponts suspendus en France au dix-neuvième siècle s’inscrit dans un mouvement plus large de transformation des techniques et des territoires. ';
@@ -1853,6 +1879,28 @@ console.log('core.js : écrit, retravaillé, coupé OK');
   // Mêmes lettres, un mot de moins (« aujourd hui » corrigé en « aujourd'hui ») : un mot coupé, rien de retravaillé
   d = P.comparePrints(doc(['Il pleut aujourd hui sur le pont.', base[0]]), doc(['Il pleut aujourd\'hui sur le pont.', base[0]]));
   assert.deepEqual([d.written, d.reworked, d.cut, d.kept], [0, 0, 1, 16]);
+  // On finit d'écrire un paragraphe : à la lecture d'avant, sa dernière phrase n'avait pas de point, et un mot à moitié tapé. Elle a gardé
+  // ses mots, la suite est écrite : rien de retravaillé. Il suffit des empreintes de la lecture d'avant, telles qu'elles reviennent de l'appareil
+  const begun = parted([[base[0], 0], ['Les ponts suspendus apparaiss', 0], [base[1], 0]]);
+  const ended = [[base[0], 0], ['Les ponts suspendus apparaissent en France vers 1820. Marc Seguin en construit un.', 0], [base[1], 0]];
+  for (const b of [parted(ended), P.pickPrints(parted(ended), [-1, 0]), P.joinPrints(P.pickPrints(parted(ended), [-1, 0]), parted([]))]) {
+    d = P.comparePrints(structuredClone(begun), b);
+    assert.deepEqual([d.written, d.reworked, d.cut, d.kept], [9, 0, 0, 24]);
+    assert.deepEqual(d.parts.get(0), { written: 9, reworked: 0, cut: 0 });
+  }
+  // Reprise en son milieu, elle est bien retravaillée ; et ses lettres ne se gardent pas avec les empreintes
+  d = P.comparePrints(begun, parted([ended[0], ['Les grands ponts suspendus apparaissent en France.', 0], ended[2]]));
+  assert.deepEqual([d.written, d.reworked, d.cut], [3, 4, 0]);
+  assert.deepEqual(Object.keys(structuredClone(begun)), ['h', 'w', 'seg']);
+  assert.equal(P.comparePrints(begun, parted(ended)).mended, 0);
+  // Des fautes corrigées un peu partout : chaque phrase reprise a autant de mots qu'avant, à un près. Le compte est le même, on sait le dire
+  d = P.comparePrints(a, doc(base.map((t, i) => (i % 3 ? t : i % 2 ? t.replace('compte', 'comte') : t.replace('dix ', '')))));
+  assert.deepEqual([d.written, d.reworked, d.cut, d.mended], [0, 133, 7, 133]);
+  // Un passage récrit, plus long ou en plus de phrases, n'en est pas
+  d = P.comparePrints(a, doc([...base.slice(0, 10), 'Un tout autre passage, bien plus long que celui qu\'il remplace dans ce chapitre.', ...base.slice(11)]));
+  assert.deepEqual([d.written, d.reworked, d.mended], [4, 10, 0]);
+  d = P.comparePrints(a, doc([...base.slice(0, 10), ...mk(8, 'refaite'), ...base.slice(15)]));
+  assert.deepEqual([d.written, d.reworked, d.mended], [30, 50, 0]);
   // Identifiant d'un jeu d'empreintes : stable, sensible au contenu
   assert.equal(P.printsId(a), P.printsId(doc(base)));
   assert.notEqual(P.printsId(a), P.printsId(doc(base.slice(1))));
@@ -2082,6 +2130,56 @@ console.log('prints.js : empreintes OK');
     assert.equal(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'x', seen: { sig: 'autre', at: T0 - 5 } }).changedAt, 0, 'le texte a changé depuis : on ne sait plus');
     assert.equal(L.createWatch({ at: T0, text, sig: sig(text), syncedSig: 'x', seen: { sig: sig(text), at: T0 + 5 } }).changedAt, 0, 'une date à venir ne compte pas');
   }
+  // Le soir, et autour de minuit : ce qui attend encore d'être compté va au jour qui en a vu la plus grande part
+  {
+    const on = (d, h, m, sec = 0) => new Date(2026, 11, d, h, m, sec).getTime();
+    const day = x => new Date(L.pendingDate(x)).getDate();
+    const az = 'abcdefghijklmnopqrstuvwxyz';
+    let list;
+    const open = at => { list = [S[0]]; return L.createWatch({ at, text: S[0], sig: sig(S[0]), syncedSig: sig(S[0]) }); };
+    const type = (n = 1) => { for (let k = 0; k < n; k++) list.push(`Phrase du soir numéro ${az[list.length % 26]}${az[Math.floor(list.length / 26)]} écrite sans lever la plume.`); };
+    const write = (x, at) => { type(); return read(x, at, list); };
+    // On écrit sans s'arrêter, Journal ouvert : dès la première lecture du 16, le document se relit et ce qui attendait va au 15
+    let x = open(on(15, 23, 57));
+    let at = on(15, 23, 57, 10);
+    for (; at < on(16, 0, 0); at += 10000) { write(x, at); assert.equal(L.needsSync(x, at), false, 'écriture continue : pas avant cinq minutes'); }
+    const eve = x.pending.written;
+    write(x, at = on(16, 0, 0, 5));
+    assert.equal(L.needsSync(x, at), true, 'un autre jour commence : sans attendre');
+    assert.equal(day(x), 15);
+    // La lecture échoue : on n'insiste pas toutes les dix secondes, et le jour suit la plus grande part
+    L.markTried(x, at);
+    write(x, at += 10000);
+    assert.deepEqual([L.needsSync(x, at), day(x)], [false, 15]);
+    while (x.pending.written <= 2 * eve) write(x, at += 10000);
+    assert.equal(day(x), 16, 'le nouveau jour en a écrit davantage');
+    L.markSynced(x, x.sig, at);
+    write(x, at += 10000);
+    assert.deepEqual([L.needsSync(x, at), day(x)], [false, 16], 'ce qui suit est du 16');
+
+    // Le dernier mot à 22 h 30, et l'ordinateur refermé avant la lecture suivante. Le lendemain à 8 h, rien ne dit qu'on écrive
+    x = open(on(15, 22, 29));
+    for (const s of [30, 40, 50]) write(x, on(15, 22, 29, s));
+    const seen = L.seenOf(x), evening = list.slice();
+    const wake = (w, d, n) => { list = evening.slice(); type(n); return read(w, on(d, 8, 0), list); };
+    let r = wake(x, 16, 1);
+    assert.deepEqual([r.changed, r.closed.written, x.session], [true, 3 * words(list[1]), null], 'la séance du soir se clôt, aucune ne commence');
+    assert.equal(L.needsSync(x, on(16, 8, 0)), false, 'un autre appareil les a peut-être comptées : le temps que le compte arrive');
+    assert.deepEqual([L.needsSync(x, on(16, 8, 0) + LIVE.SETTLE, { visible: false }), day(x)], [true, 15]);
+    L.accountSynced(x, x.sig, on(16, 8, 0, 3));
+    assert.deepEqual([L.needsSync(x, on(16, 8, 5)), L.pendingPages(x)], [false, 0], 'c\'était le cas : rien à compter');
+    x = open(on(15, 22, 29));
+    for (const s of [30, 40, 50]) write(x, on(15, 22, 29, s));
+    r = wake(x, 16, 4);
+    assert.equal(day(x), 16, 'le plus gros est venu après : on ne sait pas quand, ce sera aujourd\'hui');
+    // La page, elle, a été fermée : ce que l'appareil a retenu du soir dit la même chose, même trois jours après
+    const again = (d, n, more) => { list = evening.slice(); type(n); const t = doc(list); return L.createWatch({ at: on(d, 8, 0), text: t, sig: sig(t), syncedSig: sig(S[0]), seen, ...more }); };
+    assert.equal(day(again(16, 1)), 15);
+    assert.equal(day(again(18, 1)), 15);
+    assert.equal(L.pendingDate(again(16, 4)), 0, 'le plus gros est venu après');
+    assert.equal(L.pendingDate(again(16, 1, { syncedSig: 'autre' })), 0, 'comptées depuis par un autre appareil');
+    assert.equal(L.pendingDate(again(16, 1, { seen: { sig: seen.sig, at: seen.at } })), 0, 'retenu par une version d\'avant');
+  }
 
   // Le temps d'écriture d'une journée : des moments qui se fondent, sans jamais compter double
   let day = L.timeAdd([], 32400, 33000);                       // 9 h 00 à 9 h 10
@@ -2252,6 +2350,16 @@ console.log('live.js : suivi en direct OK');
   }
   assert.deepEqual(Wk.templatesFor('').map(t => t.index), [0, 1, 2]);
 
+  // Une longueur telle qu'on la tape. Un nombre seul est un nombre de pages ; des mots et des signes font les pages de son document
+  const typed = (raw, words) => { const x = Wk.lengthTyped(raw, words); return x && [x.n, x.unit, x.pages]; };
+  for (const [raw, said] of [
+    ['12', [12, '', 12]], ['12,5', [12.5, '', 12.5]], ['12.54', [12.54, '', 12.5]], [',5', [0.5, '', 0.5]], [' 3 ', [3, '', 3]], ['0', [0, '', 0]],
+    ['1,5 p', [1.5, 'pages', 1.5]], ['3p.', [3, 'pages', 3]], ['400 pages', [400, 'pages', 400]], ['1 page et demie', [1.5, 'pages', 1.5]], ['une demi-page', [0.5, '', 0.5]], ['1/2 page', [0.5, '', 0.5]], ['une page et demie', [1.5, '', 1.5]],
+    ['400', [400, '', 400]], ['1\u202F500', [1500, '', 1500]],
+    ['400 mots', [400, 'mots', 0.9]], ['400mots', [400, 'mots', 0.9]], ['environ 1 200 mots', [1200, 'mots', 2.8]], ['2\u00A0000 signes', [2000, 'signes', 0.7]], ['2.000 signes', [2000, 'signes', 0.7]], ['13 500 caractères', [13500, 'signes', 5]], ['15 mots', [15, 'mots', 0.1]],
+  ]) assert.deepEqual(typed(raw), said, raw);
+  for (const raw of ['', '   ', 'beaucoup', '-3', '−3']) assert.equal(typed(raw), null, `« ${raw} » n'est pas une longueur`);
+  assert.deepEqual(typed('400 mots', 250), [400, 'mots', 1.6], 'à 250 mots par page dans son document');
 }
 console.log('work.js : types d\'écrit OK');
 
@@ -2614,6 +2722,12 @@ console.log('phrases.js, humour.js : une phrase pour chacun, à chaque étape OK
   assert.match(html, /<sup class="appel"><a id="appel-1" href="#note-1">1<\/a><\/sup>/);
   assert.match(html, /<ol class="notes">\n<li id="note-1">La \*note\* dit &lt;b&gt;ceci&lt;\/b&gt;\./);
   assert.match(P.toHtml(book, P.LAYOUT), /^<!DOCTYPE html>\n<html lang="fr">[\s\S]*font-family:"Times New Roman"[\s\S]*line-height:1\.725[\s\S]*<\/html>\n$/);
+  // L'impression a autant de feuilles que le fichier Word : la moitié du blanc de l'interligne rendue à chaque marge, des espaces un peu plus étroites
+  const css = o => P.sheetCss({ ...P.LAYOUT, ...o }, '#x');
+  assert.match(css({}), /@page\{size:A4;margin:67\.42pt 2\.5cm\}/);
+  assert.match(css({ line: 1 }), /@page\{size:A4;margin:70\.87pt 2\.5cm\}/);          // interligne simple : rien à rendre
+  assert.match(css({}), /@media print\{#x p\{word-spacing:-0\.0357em\}/);
+  assert.ok(!css({ align: 'left' }).includes('word-spacing'));                          // un texte à gauche ne se resserre pas
 
   // Imports : Markdown (aller-retour), texte brut
   const back = P.asChapter(P.fromMarkdown(md).content);
@@ -4210,6 +4324,24 @@ console.log('methodes.js : méthodes d\'écriture OK');
     C.wrotePart(w, MO, 'b', -9);
     assert.equal(w.wrote[MO].b, 0);
   }
+  // Des pages notées à la main puis recopiées dans le texte : les jours en rendent autant, et le premier garde les siennes
+  {
+    const w = { ...fresh(), wrote: {}, syncLog: [] };
+    add(w, MO, 'b', 0.9); add(w, TU, 'a', 1);                  // lundi, dans le cahier ; mardi, une autre partie
+    w.activity[WE] = 0.8;
+    C.wrotePart(w, WE, 'b', 0.8);                              // mercredi, les mêmes pages tapées dans l'éditeur
+    C.giveBack(w, 'b', 0.9, WE);
+    assert.deepEqual([w.activity, C.partsOn(w, MO), C.partsOn(w, TU), w.wrote[WE]], [{ [MO]: 0.8, [TU]: 1, [WE]: 0 }, [{ s: 'b', p: 0.8 }], [{ s: 'a', p: 1 }], { b: 0 }]);
+    // Notées et tapées le même jour : la note s'en va, ce que le texte a compté reste. Un jour ne rend jamais plus qu'il n'a
+    const o = { ...fresh(), wrote: {}, syncLog: [] };
+    add(o, MO, 'b', 1);
+    o.activity[MO] = 1.7;
+    C.wrotePart(o, MO, 'b', 0.7);
+    C.giveBack(o, 'b', 1, MO);
+    assert.deepEqual([o.activity[MO], C.partsOn(o, MO), o.wrote[MO].b], [0.7, [], 0.7]);
+    C.giveBack(o, 'b', 5, TU);
+    assert.deepEqual([o.activity, o.wrote[MO].b], [{ [MO]: 0 }, 0]);
+  }
   // On ne retire pas plus que ce qui a été noté pour cette partie, et une saisie vidée s'en va
   assert.equal(C.notePart(s, MO, 'b', -2.5), -1);
   assert.deepEqual(s.journal[MO].map(e => [e.s, e.p]), [['a', 3]]);
@@ -4778,6 +4910,17 @@ const planOf = () => [
   assert.deepEqual([P.totalOf(l), written(l)], [68, 12.5], 'déplacer ne change aucun total');
   P.placeSub(l, 's1', 'c2', Infinity, uid);      // un chapitre vide reçoit une sous-partie : rien d'autre à y ranger
   assert.equal(names(l), 'Introduction(Introduction, début,Débats) Cadre(Contexte) Méthode(Méthode, début) Conclusion');
+  // Rien d'écrit, et aucun texte dans l'éditeur (keeps) : pas de « début » à découvrir, ses pages prévues vont à celles qui arrivent
+  l = planOf();
+  const bare = P.placeSub(l, 's1', 'c3', Infinity, uid, () => false);
+  assert.deepEqual([names(l), bare.pass, P.find(l, 'c3').ch.subsections.map(x => [x.targetPages, x.writtenPages])], ['Introduction Cadre(Débats) Méthode(Contexte) Conclusion', [], [[30, 3]]]);
+  assert.deepEqual([P.totalOf(l), written(l)], [68, 12.5]);
+  l = planOf();
+  P.toSub(l, 'c2', 'c3', uid, () => false);
+  assert.equal(names(l), 'Introduction Méthode(Contexte,Débats) Conclusion');
+  assert.deepEqual([P.totalOf(l), written(l), P.find(l, 'c3').ch.subsections.every(x => x.targetPages > 0)], [68, 12.5, true], 'partagées à la mesure de chacune');
+  l = planOf();
+  assert.equal(P.placeSub(l, 's2', 'c1', Infinity, uid, () => false).pass.length, 1, 'des pages déjà écrites gardent leur propre ligne');
   // Un cran à la fois, dans son chapitre
   l = planOf();
   assert.ok(P.nudge(l, 's1', 1).ok);
@@ -4847,6 +4990,66 @@ const planOf = () => [
   P.graft(l, [{ id: 'p6', title: 'Introduction', targetPages: 0, writtenPages: 0, subsections: ['p7', 'p8', 'p9'].map((id, i) => ({ id, title: `Morceau ${i}`, targetPages: 12, writtenPages: 0, autoT: true })) }]);
   assert.deepEqual(P.find(l, 'c1').ch.subsections.map(x => [x.targetPages, x.writtenPages]), [[4, 4], [3, 0], [3, 0]]);
   assert.deepEqual([P.totalOf(l), written(l)], [all, 12.5]);
+
+  // Coller de nouveau son plan : tant que rien n'est écrit, le total choisi ne bouge pas ; et si tous ses titres s'y retrouvent, il prend la place de l'autre
+  {
+    let n = 0;
+    /** « Méthode 20* [Terrain, Entretiens] » : un plan prêt à coller. * : ses pages sont tapées. */
+    const part = (t, each) => { const [, title, p, star] = /^(.*?)(?: (\d+)(\*)?)?$/.exec(t); return { id: `q${++n}`, title, targetPages: Number(p) || each, writtenPages: 0, ...(star ? { typed: true } : {}) }; };
+    const read = (text, each = 10) => text.split(' | ').map(c => { const [, head, subs] = /^(.*?)(?: \[(.*)\])?$/.exec(c); return { ...part(head, each), expanded: true, subsections: subs ? subs.split(', ').map(s => part(s, 5)) : [] }; });
+    const show = list => list.map(c => `${c.title}${c.subsections.length ? ` [${c.subsections.map(s => `${s.title} ${s.targetPages}`).join(', ')}]` : ` ${c.targetPages}`}`).join(' | ');
+    const alone = { team: () => false, keeps: () => false };
+    const put = (list, text, on = alone, each = 10) => { const r = P.paste(list, read(text, each), on); return [show(list), P.totalOf(list), !!r.whole, r.ok]; };
+    // Bilel : son premier collage a mis tout le plan sur une ligne, 25 pages ; le second donne six parties, et toujours 25 pages (143 avant)
+    let b = read("Intro / I Présentation de l'entreprise / II Mes missions / III Analyse / Conclusion / Annexes 25");
+    const six = put(b, "Intro 25 | I Présentation de l'entreprise 25 | II Mes missions 25 | III Analyse 25 | Conclusion 9 | Annexes 9");
+    assert.deepEqual([six[1], six[2], b.map(c => c.title)], [25, true, ['Intro', "I Présentation de l'entreprise", 'II Mes missions', 'III Analyse', 'Conclusion', 'Annexes']]);
+    assert.ok(b.every(c => c.targetPages >= 2), show(b));
+    // Tout était au même étage : les sous-parties descendent d'un étage, sans rester aussi en chapitres
+    b = read('Intro 5 | Cadre 5 | Lois 5 | Usages 5 | Conclusion 5');
+    assert.deepEqual([put(b, 'Intro | Cadre [Lois, Usages] | Conclusion').slice(1), b.map(c => c.title + c.subsections.length)], [[25, true, true], ['Intro0', 'Cadre2', 'Conclusion0']]);
+    // Chaque titre doit avoir sa ligne : deux lignes ne remplacent pas trois chapitres
+    b = read('Terrain 20 | Analyse 20 | Conclusion 15');
+    assert.deepEqual(put(b, 'Terrain et analyse | Bilan et conclusion'), ['Terrain 20 | Analyse 20 | Terrain et analyse 10 | Bilan et conclusion 10 | Conclusion 15', 75, false, true]);
+    // Il en manque un : il s'ajoute, comme avant ; les pages choisies ne bougent pas pour lui
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual([put(b, 'Cadre | Discussion 30').slice(1), b.map(c => c.title)], [[120, false, true], ['Intro', 'Cadre', 'Discussion', 'Conclusion']]);
+    b = read('Intro 5 | Cadre 20 | Conclusion 5');
+    assert.deepEqual(put(b, 'Intro | Cadre | Discussion | Conclusion'), ['Intro 5 | Cadre 20 | Discussion 10 | Conclusion 5', 40, true, true]);
+    // Personne n'a choisi de longueur (écrit commencé dans l'éditeur) : il n'y a pas de total à tenir
+    b = read('Intro 20 | Cadre 20');
+    for (const c of b) c.autoT = true;
+    assert.deepEqual(put(b, 'Intro | Cadre | Résultats | Conclusion').slice(1), [60, true, true]);
+    // Des pages tapées dans le collage sont tenues ; s'il les donne toutes, c'est lui qui dit le total
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual(put(b, 'Discussion 40*'), ['Intro 30 | Cadre 30 | Discussion 40 | Conclusion 30', 130, false, true]);
+    b = read('Intro 30 | Cadre 30 | Conclusion 30');
+    assert.deepEqual(put(b, 'Intro 5* | Conclusion 5* | Cadre 40*'), ['Intro 5 | Conclusion 5 | Cadre 40', 50, true, true]);
+    b = read('Intro 5 | Conclusion 5');
+    assert.deepEqual(put(b, 'Intro | Cadre 20* | Conclusion'), ['Intro 5 | Cadre 20 | Conclusion 5', 30, true, true], 'les pages déjà choisies restent');
+    b = read('Intro 5 | Méthode [Terrain 4, Entretiens 8]');
+    assert.deepEqual(put(b, 'Intro | Méthode 24* [Terrain 12, Entretiens 12]'), ['Intro 1 | Méthode [Terrain 8, Entretiens 16]', 25, true, true], 'des pages pour tout le chapitre : ses morceaux gardent leurs proportions');
+    // Des pages écrites : l'ordre collé, les parties de plus, et rien d'autre ne bouge. Le total grandit, comme avant
+    b = read('Intro 10 | Cadre 10 [Lois 4, Usages 6] | Résultats 10 | Conclusion 5');
+    b[1].subsections[0].writtenPages = 3;
+    const ids = b.map(c => c.id).concat(b[1].subsections.map(s => s.id));
+    const r = P.paste(b, read('1. Intro | Résultats | 3. Cadre [Usages, Débats 7, Lois] | Discussion 12 | Conclusion'), alone);
+    assert.deepEqual([show(b), r.whole, r.fresh.length], ['Intro 10 | Résultats 10 | Cadre [Usages 6, Débats 7, Lois 4] | Discussion 12 | Conclusion 5', true, 2]);
+    assert.deepEqual([ids.every(id => P.find(b, id)), b[2].subsections[2].writtenPages], [true, 3], 'chacune garde son identifiant et ses pages');
+    // … un titre mis bout à bout ou à un autre étage n'y suffit plus : on ajoute, rien ne s'en va. Un texte dans l'éditeur, ou un document suivi, compte pareil
+    for (const [set, on] of [[l => { l[2].writtenPages = 1; }, alone], [l => { l[2].docKey = 'lois'; }, alone], [() => {}, { team: () => false, keeps: () => true }]]) {
+      b = read('Intro 5 | Cadre 5 | Lois 5');
+      set(b);
+      assert.deepEqual([put(b, 'Intro | Cadre [Lois]', on)[2], b.map(c => c.title)], [false, ['Intro', 'Cadre', 'Lois']]);
+    }
+    // Dans un groupe, il s'ajoute, et les pages des autres ne bougent pas
+    b = read('Intro 5 | Cadre 5');
+    assert.deepEqual(put(b, 'Cadre | Suite 8* | Intro', { team: () => true, keeps: () => false }), ['Intro 5 | Cadre 5 | Suite 8', 18, false, true]);
+    // Le même, sans rien de changé : il n'y a rien à faire
+    b = read('Intro 5 | Cadre [Lois 4, Usages 6]');
+    assert.deepEqual(put(b, 'Intro | Cadre [Lois, Usages]'), ['Intro 5 | Cadre [Lois 4, Usages 6]', 15, false, false]);
+    assert.ok(!JSON.stringify(b).includes('typed'), 'la marque du collage ne reste pas au plan');
+  }
 
   // La place habituelle d'un chapitre de plus : avant ce qui ferme l'écrit, sauf s'il en fait partie
   const plan = (...t) => t.map((title, i) => ({ id: `k${i}`, title, targetPages: 10, writtenPages: 0, subsections: [] }));
@@ -5618,3 +5821,4 @@ await import('./partage.test.mjs');
 await import('./stylo.test.mjs');
 await import('./fusion.test.mjs');
 await import('./trace.test.mjs');
+await import('./portraits.test.mjs');

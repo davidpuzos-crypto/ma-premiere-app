@@ -769,7 +769,7 @@ const fromApp = (around, ...names) => {
   const said = [], leaf = id => G.leaves(state.chapters).find(l => l.id === id);
   const move = (l, d, count, k = T) => { plus(state, l.id, d, k); return { d, took: d }; };
   const app = fromApp({ ...Core, Groupe: G, state, todayKey: () => T, _less: null, NF1: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }), toast: t => said.push(flat(t)), takeCheer: () => '', writerOn: () => false, inSetup: () => false, applyDelta: move, pageBack: () => null },
-    'myView', 'mine', 'dayPages', 'planDay', 'ownPart', 'capFirst', 'plural', 'fmt1', 'pageWord', 'leafTitle', 'trunc', 'saidOther', 'saidLess', 'addPage', 'daySaid');
+    'myView', 'mine', 'dayPages', 'planDay', 'ownPart', 'capFirst', 'plural', 'fmt1', 'pageWord', 'leafTitle', 'trunc', 'saidOther', 'saidLess', 'saidMore', 'addPage', 'daySaid');
   app.addPage(leaf('a'), 1);
   assert.match(card(state, T, 'a'), /\| 1 page aujourd'hui\. /);
   app.addPage(leaf('b'), 1); app.addPage(leaf('a'), 0.5);
@@ -789,7 +789,7 @@ const fromApp = (around, ...names) => {
   const app = fromApp({ ...Core, Groupe: G, Plan, loneLink, state, tenth, typo, totalPages: () => Plan.totalOf(state.chapters), _totalFor: '', _totalWas: {}, document: { getElementById: id => (id === 'totalInput' ? field : { value: 'pages' }), querySelector: () => null }, unitPages: n => Math.round(n),
     uid: () => 'neuf', planMoved() {}, planGrew: t => said.push(t), _addOpen: new Set(), removePart: id => { state.chapters = state.chapters.filter(c => c.id !== id); }, plural: (n, one, many) => (Math.abs(n) >= 2 ? many : one),
     requireReady: () => true, unitOptions: () => '', setText() {}, totalSays() {}, openModal() {}, closeModal() {}, snapshotState() {}, saveNow() {}, render() {}, toast: t => said.push(flat(t)), NF0: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 0 }) },
-    'totalIn', 'toPlan', 'leastIn', 'totals', 'chapterStats', 'findCh', 'leafSections', 'leavesOf', 'trunc', 'fmtInt', 'pageWord', 'askTotal', 'saveTotal', 'aimTotal', 'stretch', 'rescaleTargets', 'avgTarget', 'addSsInline', 'holdTotal', 'docxDrop');
+    'totalIn', 'toPlan', 'leastIn', 'totals', 'chapterStats', 'findCh', 'leafSections', 'leavesOf', 'trunc', 'fmtInt', 'pageWord', 'noLength', 'askTotal', 'saveTotal', 'aimTotal', 'stretch', 'rescaleTargets', 'avgTarget', 'addSsInline', 'holdTotal', 'docxDrop');
   const total = () => G.sums(state.chapters).total, goals = () => G.leaves(state.chapters).map(l => (l.ss || l.ch).targetPages);
   /** Toucher la longueur (celle d'un chapitre découpé : son identifiant), taper n : ce que la fenêtre proposait, ce que l'écran montre, ce qui est prévu partie par partie, le message. */
   const type = (n, id) => { app.askTotal(id); const was = field.value; field.value = String(n); app.saveTotal(); return [was, total(), goals(), said.pop() || '']; };
@@ -801,13 +801,13 @@ const fromApp = (around, ...names) => {
   assert.deepEqual(type(5), ['30', 10, [10, 1, 1, 1], 'Objectif : 10 pages. Les parties suivent en proportion.'], 'moins que ce qui est écrit : le message dit où l\'on en est vraiment');
   start(); G.mark(state, 'b1', 'ok', T);
   assert.deepEqual(type(9, 'b'), ['6', 25, [10, 6, 7, 10], '« Enquête » : 9 pages visées, partagées entre ses sous-parties.'], 'un chapitre dont une sous-partie est relue, à deux pages');
-  // Une sous-partie de plus prend ses pages dans son chapitre, une partie que le document n'a plus les laisse aux autres : la longueur reste la même
+  // Une sous-partie de plus prend ses pages dans son chapitre, à égalité avec les autres ; une partie que le document n'a plus les laisse : la longueur reste la même
   start(); G.mark(state, 'b1', 'ok', T);
   const was = total();
   app.addSsInline('b', { value: 'Limites' });
-  assert.deepEqual([was, total(), goals(), said.splice(0)], [22, 22, [10, 6, 1, 3, 10], []]);
+  assert.deepEqual([was, total(), goals(), said.splice(0)], [22, 22, [10, 6, 2, 2, 10], []]);
   app.docxDrop({ id: 'c', title: 'Bilan' });
-  assert.deepEqual([total(), goals(), said.splice(0)], [22, [10, 6, 4, 10], ['« Bilan » n\'est plus dans votre plan.']]);
+  assert.deepEqual([total(), goals(), said.splice(0)], [22, [10, 6, 7, 7], ['« Bilan » n\'est plus dans votre plan.']]);
   start();
   for (const id of ['a', 'b', 'c']) G.mark(state, id, 'sent', T);
   assert.deepEqual([type(12), type(12, 'b')], [['8', 8, [10, 6, 4, 10], 'Tout est écrit : la longueur est celle de ces pages.'], ['2', 8, [10, 6, 4, 10], 'Tout est écrit : la longueur est celle de ces pages.']]);

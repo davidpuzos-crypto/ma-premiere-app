@@ -47,15 +47,26 @@ export function lettersOf(s) {
 }
 
 /** Empreinte d'une phrase (0 si elle ne contient ni lettre ni chiffre). */
-export function sentencePrint(s) {
-  const k = lettersOf(s) || String(s).replace(NOT_DIGIT, '');
+export function sentencePrint(s, letters = lettersOf(s)) {
+  const k = letters || String(s).replace(NOT_DIGIT, '');
   return k ? (fnv(k) || 1) : 0;
+}
+
+/* Les lettres des phrases d'une lecture, le temps qu'elle est en mémoire : de quoi reconnaître, dans une phrase nouvelle, celle qu'on
+   n'avait pas finie d'écrire. À part des empreintes, elles ne se gardent jamais avec elles. */
+const LETTERS = new WeakMap();
+
+/** Parmi ces empreintes, celle de la plus longue phrase dont ces lettres sont la suite (0 : aucune). */
+function begunAs(letters, prints) {
+  let h = 0x811c9dc5, found = 0;
+  for (let i = 0; i < letters.length; i++) { h ^= letters.charCodeAt(i); h = Math.imul(h, 0x01000193); if (prints.has(h >>> 0)) found = h >>> 0; }
+  return found;
 }
 
 const isWord = tok => !!tok && WORD.test(tok);
 
 /**
- * Découpe un texte en phrases : [[empreinte, mots], …].
+ * Découpe un texte en phrases : [[empreinte, mots, lettres], …].
  * Les mots sont comptés comme partout ailleurs (un groupe de caractères sans blanc qui contient une lettre ou
  * un chiffre) : la somme des mots des phrases est le nombre de mots du texte.
  * Un retour à la ligne sépare toujours deux phrases (cellules d'un tableau, lignes d'une liste).
@@ -65,7 +76,9 @@ export function sentences(text) {
   const push = toks => {
     let n = 0;
     for (const t of toks) if (isWord(t)) n++;
-    if (n) out.push([sentencePrint(toks.join(' ')), n]);
+    if (!n) return;
+    const s = toks.join(' '), letters = lettersOf(s);
+    out.push([sentencePrint(s, letters), n, letters]);
   };
   for (const line of String(text || '').split(/[\r\n]+/)) {
     for (const s of line.replace(SENTENCE_END, '$1\n').split('\n')) {
@@ -92,14 +105,15 @@ export function printer() {
   const h = [];
   const w = [];
   const seg = [];
+  const letters = [];
   return {
     add(text, part = -1) {
       if (!text) return;
-      for (const [p, n] of sentences(text)) { h.push(p); w.push(Math.min(n, 65535)); seg.push(part); }
+      for (const [p, n, l] of sentences(text)) { h.push(p); w.push(Math.min(n, 65535)); seg.push(part); letters.push(l); }
     },
     /** Tout ce qui a été collecté pour « from » passe à « to » (deux titres fusionnés en un seul). */
     move(from, to) { for (let i = seg.length - 1; i >= 0 && seg[i] >= from; i--) if (seg[i] === from) seg[i] = to; },
-    done() { return { h: Uint32Array.from(h), w: Uint16Array.from(w), seg: Int32Array.from(seg) }; },
+    done() { const out = { h: Uint32Array.from(h), w: Uint16Array.from(w), seg: Int32Array.from(seg) }; LETTERS.set(out, letters); return out; },
   };
 }
 
@@ -112,13 +126,17 @@ export function pickPrints(p, part) {
   for (let i = 0; i < p.h.length; i++) if (part[p.seg[i] + 1] >= 0) keep.push(i);
   const h = new Uint32Array(keep.length), w = new Uint16Array(keep.length), seg = new Int32Array(keep.length);
   keep.forEach((i, n) => { h[n] = p.h[i]; w[n] = p.w[i]; seg[n] = part[p.seg[i] + 1]; });
-  return { h, w, seg };
+  const out = { h, w, seg }, letters = LETTERS.get(p);
+  if (letters) LETTERS.set(out, keep.map(i => letters[i]));
+  return out;
 }
 
 /** Deux jeux d'empreintes mis bout à bout. */
 export function joinPrints(a, b) {
   const both = (T, x, y) => { const out = new T(x.length + y.length); out.set(x); out.set(y, x.length); return out; };
-  return { h: both(Uint32Array, a.h, b.h), w: both(Uint16Array, a.w, b.w), seg: both(Int32Array, a.seg, b.seg) };
+  const out = { h: both(Uint32Array, a.h, b.h), w: both(Uint16Array, a.w, b.w), seg: both(Int32Array, a.seg, b.seg) };
+  if (LETTERS.has(a) && LETTERS.has(b)) LETTERS.set(out, LETTERS.get(a).concat(LETTERS.get(b)));
+  return out;
 }
 
 /** Nombre de mots couverts par des empreintes. */
@@ -396,8 +414,9 @@ export function alreadyThere(rest, a, b, but = [], still = null) {
 /**
  * Compare deux lectures d'un document. a : l'ancienne ({ h, w }), b : la nouvelle ({ h, w, seg }).
  * Renvoie, en mots :
- *   written    écrit : phrases nouvelles, sans phrase disparue au même endroit
+ *   written    écrit : phrases nouvelles, sans phrase disparue au même endroit, et la suite d'une phrase qu'on a finie
  *   reworked   retravaillé : phrases nouvelles qui en remplacent d'autres, au même endroit
+ *   mended     … dont corrigé : autant de phrases qu'avant à cet endroit, et celle-ci a autant de mots, à un près
  *   cut        coupé : phrases disparues que rien ne remplace
  *   moved      déplacé : phrases retrouvées ailleurs (ni écrites ni coupées)
  *   kept       resté en place
@@ -408,7 +427,7 @@ export function alreadyThere(rest, a, b, but = [], still = null) {
 export function comparePrints(a, b) {
   const na = a && a.h ? a.h.length : 0;
   const nb = b && b.h ? b.h.length : 0;
-  const res = { written: 0, reworked: 0, cut: 0, moved: 0, kept: 0, parts: new Map(), similar: na ? 0 : 1 };
+  const res = { written: 0, reworked: 0, mended: 0, cut: 0, moved: 0, kept: 0, parts: new Map(), similar: na ? 0 : 1 };
   const part = s => { let p = res.parts.get(s); if (!p) { p = { written: 0, reworked: 0, cut: 0 }; res.parts.set(s, p); } return p; };
   const segOf = j => (b.seg && j >= 0 && j < nb ? b.seg[j] : -1);
   if (!na && !nb) return res;
@@ -464,16 +483,34 @@ export function comparePrints(a, b) {
   let ia = 0;
   let jb = 0;
   let before = -1;                   // rang (dans b) de la phrase restée en place qui précède le passage
+  const letters = b && LETTERS.get(b);
   for (let end = 0; end <= nb; end++) {
     if (end < nb && inPlace[end] < 0) continue;
     const endA = end < nb ? inPlace[end] : na;
+    // Une phrase qu'on n'avait pas finie d'écrire ouvre la nouvelle, mot pour mot : ces mots-là sont restés. Ni l'écrit ni le coupé n'en changent
+    const begun = new Map();         // rang dans b → les mots qu'elle avait déjà
+    if (letters && jb < end) {
+      const open = new Map();
+      for (let i = ia; i < endA; i++) if (!usedA[i]) open.set(a.h[i], i);
+      for (let j = jb; j < end && open.size; j++) {
+        const h = movedFrom[j] < 0 ? begunAs(letters[j], open) : 0, i = open.get(h);
+        if (!h || a.w[i] > b.w[j]) continue;
+        begun.set(j, a.w[i]);
+        usedA[i] = 1;
+        res.kept += a.w[i];
+        open.delete(h);
+      }
+    }
     let gone = 0;
-    for (let i = ia; i < endA; i++) if (!usedA[i]) gone += a.w[i];
+    const was = [], now = [];        // les mots des phrases disparues, et des nouvelles
+    for (let i = ia; i < endA; i++) if (!usedA[i]) { gone += a.w[i]; was.push(a.w[i]); }
+    for (let j = jb; j < end; j++) if (movedFrom[j] < 0 && !begun.has(j)) now.push(b.w[j]);
+    if (was.length === now.length) was.forEach((n, k) => { if (Math.abs(n - now[k]) < 2) res.mended += Math.min(n, now[k]); });
     // Les phrases nouvelles absorbent d'abord ce qui a disparu au même endroit (retravaillé), le reste est écrit
     let last = -2;
     for (let j = jb; j < end; j++) {
       if (movedFrom[j] >= 0) continue;
-      const n = b.w[j];
+      const n = b.w[j] - (begun.get(j) || 0);
       const re = Math.min(n, gone);
       const p = part(segOf(j));
       p.reworked += re; res.reworked += re;

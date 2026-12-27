@@ -53,6 +53,7 @@ export function createPlanEdit(ctx) {
   let known = 0;            // le total d'après notre dernier geste : s'il est autre, c'est un autre appareil qui l'a changé
   let mine = new Set();     // les parties dont on vient de choisir les pages : garder le total ne les change qu'en dernier
   let offered = new Set();  // les chapitres tout juste ajoutés avec le nombre de pages proposé, sans y toucher
+  let shown = new Set();    // les chapitres repliés au tableau de bord que l'on a dépliés ici
   let sorts = [];
 
   const list = () => ctx.chapters();
@@ -102,7 +103,7 @@ export function createPlanEdit(ctx) {
   function ahead() {
     const copy = () => JSON.parse(JSON.stringify(list()));
     if (fresh) { const c = copy(); P.add(c, { id: 'x', title: fresh.title.trim() || 'x', target: fresh.target }, where(fresh.place)); return c; }
-    if (paste) { const c = copy(); return P.graft(c, ctx.readPlan(pasted)).ok ? c : null; }
+    if (paste) { const c = copy(); return P.paste(c, ctx.readPlan(pasted), ctx).ok ? c : null; }
     const f = $('peTarget');
     if (on && !part && f && num('peTarget') > 0) { const c = copy(); P.setTarget(c, on, num('peTarget')); return c; }
     return null;
@@ -273,25 +274,30 @@ export function createPlanEdit(ctx) {
   /* ---------- coller un plan ---------- */
   const pasteForm = () => `<li class="pe-new"><form class="pe-panel" id="peForm">
       <p class="pe-q">Coller un plan</p>
-      <p class="pe-d">${typo(`${list().length ? word('Il s\'ajoute au vôtre. ', 'Il s\'ajoute à celui du groupe. ') : ''}Une ligne par ${word('chapitre', 'partie')} ; les sous-parties en retrait, avec un tiret ou numérotées 2.1.`)}</p>
+      <p class="pe-d">${list().length ? '<span id="peHow"></span> ' : ''}${typo(`Une ligne par ${word('chapitre', 'partie')} ; les sous-parties en retrait, avec un tiret ou numérotées 2.1.`)}</p>
       <textarea id="pePaste" class="pe-field" rows="4" autocomplete="off" aria-label="Le plan à ajouter" placeholder="${esc('Introduction\nMéthode, 20 p.\n- Le terrain\n- Les entretiens')}">${esc(pasted)}</textarea>
       <p class="pe-d" id="peCount" role="status"></p>
       <ol class="pe-peek" id="pePeek"></ol>
       ${two('Retour', '<button type="submit" class="btn btn-primary" id="pePut">Ajouter</button>')}
     </form></li>`;
-  /** Ce qui va s'ajouter, tel qu'on l'a compris, avant de toucher au plan. */
+  /** Ce qui va s'ajouter, tel qu'on l'a compris, avant de toucher au plan ; ou le plan entier, s'il va prendre la place de l'autre (P.paste). */
   function peek() {
     const more = ctx.readPlan(pasted);
     const copy = JSON.parse(JSON.stringify(list()));
-    const got = P.graft(copy, JSON.parse(JSON.stringify(more)));
+    const got = P.paste(copy, JSON.parse(JSON.stringify(more)), ctx);
     const isNew = x => got.fresh.includes(x.id);
-    const chs = copy.filter(isNew);
-    const subs = more.flatMap(c => c.subsections).filter(isNew).length;
+    const chs = got.whole ? copy : copy.filter(isNew);
+    const subs = got.whole ? copy.flatMap(c => c.subsections).length : more.flatMap(c => c.subsections).filter(isNew).length;
     const count = [[chs.length, word('chapitre', 'partie')], [subs, 'sous-partie']].filter(([n]) => n).map(([n, w]) => `${n}${NB}${w}${n > 1 ? 's' : ''}`).join(' et ');
     // Ce qui les suivra dans le plan, si c'est la même partie pour tous : la conclusion, d'ordinaire
     const next = new Set(chs.map(c => copy.slice(copy.indexOf(c) + 1).find(x => !isNew(x))));
     const then = next.size === 1 ? [...next][0] : null;
-    put('peCount', !more.length ? '' : got.ok ? `${count} à ajouter${then ? `, avant ${q(then.title)}` : ''}.` : 'Tout est déjà dans votre plan.');
+    put('peCount', !more.length ? '' : got.whole ? `${count} en tout.` : got.ok ? `${count} à ajouter${then ? `, avant ${q(then.title)}` : ''}.` : 'Tout est déjà dans votre plan.');
+    if ($('peHow')) {
+      $('peHow').textContent = typo(!got.whole ? word('Il s\'ajoute au vôtre.', 'Il s\'ajoute à celui du groupe.')
+        : `Il prend la place du vôtre : tous vos titres y sont${P.rows(copy).some(r => r.written > 0) ? ', vos pages restent' : ''}.`);
+    }
+    $('pePut').textContent = got.whole ? 'Remplacer' : 'Ajouter';
     $('pePut').disabled = more.length > 0 && !got.ok;
     const size = new Map(P.rows(copy).map(r => [r.id, r.target]));
     const line = (x, cls) => `<li class="${cls}${isNew(x) ? '' : ' had'}"><span>${esc(x.title)}</span><small>${isNew(x) ? pg(size.get(x.id)) : 'déjà là'}</small></li>`;
@@ -306,7 +312,12 @@ export function createPlanEdit(ctx) {
       : `<div class="pe-row">${grip}<button type="button" class="pe-open" data-pe="open" aria-expanded="false"><span class="pe-t">${esc(r.title)}</span><span class="pe-p">${pgOf(r)}</span>${icon('chevron-down')}</button></div>`}</div>`;
   };
 
+  /** Replié au tableau de bord, un chapitre l'est ici aussi, jusqu'à ce qu'on le déplie ou qu'on touche à ce qu'il contient. */
+  const folded = c => c.expanded === false && c.subsections.length > 0 && !shown.has(c.id);
+  const inUse = c => c.subsections.some(s => s.id === on || (fresh && fresh.place === `after:${s.id}`)) || (!!fresh && fresh.place === `in:${c.id}`);
+
   function render() {
+    for (const c of list()) if (inUse(c)) shown.add(c.id);
     const rows = P.rows(list());
     const note = ctx.notice();
     $('peNote').innerHTML = note ? typo(esc(note)) : '';
@@ -316,7 +327,9 @@ export function createPlanEdit(ctx) {
     $('peList').innerHTML = paste ? pasteForm() : slot('first') + list().map(c => {
       const r = rows.find(x => x.id === c.id);
       const subs = c.subsections.map(s => `<li class="pe-sub" data-id="${s.id}">${row(rows.find(x => x.id === s.id))}</li>${slot(`after:${s.id}`)}`).join('') + slot(`in:${c.id}`);
-      return `<li class="pe-ch" data-id="${c.id}">${row(r)}<ol class="pe-subs" data-ch="${c.id}">${subs}</ol></li>${slot(`after:${c.id}`)}`;
+      const n = c.subsections.length;
+      const fold = `<li class="pe-fold"><button type="button" data-pe="unfold" aria-expanded="false">${n} sous-partie${n > 1 ? 's' : ''}${icon('chevron-down')}</button></li>`;
+      return `<li class="pe-ch" data-id="${c.id}">${row(r)}<ol class="pe-subs" data-ch="${c.id}">${folded(c) ? fold : subs}</ol></li>${slot(`after:${c.id}`)}`;
     }).join('') + slot('end');
     // Un formulaire est ouvert : ses boutons, et eux seuls
     for (const id of ['peUndo', 'peDone']) $(id).classList.toggle('hidden', busy());
@@ -360,18 +373,22 @@ export function createPlanEdit(ctx) {
   }
 
   /* ---------- glisser ---------- */
+  /** Le temps du geste, les boutons du bas laissent passer le doigt : la liste défile dessous, et la ligne descend jusqu'à la dernière place. */
+  const held = on => box.classList.toggle('pe-held', on);
   function sort() {
     sorts.forEach(s => s.destroy());
     sorts = [];
+    held(false);
     if (!window.Sortable || fresh || paste) return;
-    const opts = { handle: '.pe-grip', animation: 150, ghostClass: 'pe-ghost', dragClass: 'pe-drag', scroll: true, scrollSensitivity: 60, scrollSpeed: 14, fallbackTolerance: 3, emptyInsertThreshold: 27 };
+    const opts = { onStart: () => held(true), handle: '.pe-grip', animation: 150, ghostClass: 'pe-ghost', dragClass: 'pe-drag', scroll: true, scrollSensitivity: 60, scrollSpeed: 14, fallbackTolerance: 3, emptyInsertThreshold: 27 };
     sorts.push(new window.Sortable($('peList'), {
       ...opts, draggable: '.pe-ch',
-      onEnd(e) { if (e.oldDraggableIndex !== e.newDraggableIndex) move(e.item.dataset.id, () => P.placeChapter(list(), e.item.dataset.id, e.newDraggableIndex)); },
+      onEnd(e) { held(false); if (e.oldDraggableIndex !== e.newDraggableIndex) move(e.item.dataset.id, () => P.placeChapter(list(), e.item.dataset.id, e.newDraggableIndex)); },
     }));
     $('peList').querySelectorAll('.pe-subs').forEach(ol => sorts.push(new window.Sortable(ol, {
       ...opts, group: 'pe-subs', draggable: '.pe-sub',
       onEnd(e) {
+        held(false);
         if (e.from === e.to && e.oldDraggableIndex === e.newDraggableIndex) return;
         carry(e.item.dataset.id, e.to.dataset.ch, e.newDraggableIndex);
       },
@@ -391,10 +408,12 @@ export function createPlanEdit(ctx) {
   /** Range une partie dans un chapitre. S'il vient d'être ajouté pour cela, le nombre qu'on lui proposait laisse la place aux pages qui arrivent. */
   function carry(id, chId, index = Infinity) {
     const to = P.find(list(), chId).ch;
+    const last = !to.subsections.length || folded(to);                  // rien à l'écran pour choisir sa place : elle arrive à la fin
     const whole = !to.subsections.length;
+    shown.add(chId);                                                   // on voit où elle est arrivée
     move(id, () => {
       if (whole && offered.has(chId) && !(to.writtenPages > 0)) to.targetPages = 0;
-      return P.find(list(), id).ss ? P.placeSub(list(), id, chId, whole ? Infinity : index, ctx.uid) : P.toSub(list(), id, chId, ctx.uid);
+      return P.find(list(), id).ss ? P.placeSub(list(), id, chId, last ? Infinity : index, ctx.uid, ctx.keeps) : P.toSub(list(), id, chId, ctx.uid, ctx.keeps);
     });
   }
 
@@ -406,12 +425,21 @@ export function createPlanEdit(ctx) {
     offered.delete(id);
     for (const x of leavesOf(id)) mine.add(x);
   };
+  /** Un 0 ne prévoit rien : le nombre d'avant revient dans sa case, et un mot le dit. n : ce nombre ; une partie sans pages prévues reste telle quelle. */
+  function noZero(id, n) {
+    const f = $(id);
+    if (!f || num(id) > 0 || !(n > 0)) return;
+    if (/\d/.test(f.value)) toast(`Une partie prévoit au moins une page : on garde ${fmtInt(n)}.`, 'warn', { key: 'pe' });
+    f.value = n;
+  }
   /** Le titre et les pages en cours de frappe comptent : on les prend avant de faire autre chose. */
   function keep() {
     if (!on || part) return;
     const name = $('peName');
     if (name) act(`name:${on}`, () => ctx.rename(on, name.value));
-    if ($('peTarget') && num('peTarget') > 0) setPages(on, num('peTarget'));
+    if (!$('peTarget')) return;
+    if (num('peTarget') > 0) setPages(on, num('peTarget'));
+    else noZero('peTarget', rowOf(on).target);
   }
   const DO = {
     open: (b, id) => {
@@ -424,6 +452,7 @@ export function createPlanEdit(ctx) {
       if (on) show(at(on));
       refocus(`${at(id)} .pe-shut`, `${at(id)} .pe-open`);
     },
+    unfold: (b, id) => { keep(); shown.add(id); render(); refocus(`[data-ch="${id}"] .pe-open`); },
     less: b => stepBy(b.dataset.for, -1),
     more: b => stepBy(b.dataset.for, 1),
     up: () => { const id = on; keep(); move(id, () => P.nudge(list(), id, -1)); refocus('[data-pe="up"]:not(:disabled)', '[data-pe="down"]:not(:disabled)'); show(at(id)); },
@@ -555,6 +584,7 @@ export function createPlanEdit(ctx) {
     const id = ctx.uid();
     const { place } = fresh;
     if (num('peNewN')) fresh.target = num('peNewN');
+    else noZero('peNewN', fresh.target);
     if (!act('', () => P.add(list(), { id, title, target: fresh.target }, where(place)), { seen: id, ...(late ? { said: word(`« ${short(title)} » ajouté à votre plan.`, `« ${short(title)} » ajoutée au plan.`) } : {}) })) return;
     mine.add(id);
     if (!fresh.own) offered.add(id);
@@ -570,18 +600,19 @@ export function createPlanEdit(ctx) {
   function graft() {
     if (!pasted.trim()) { toast(`Collez votre plan dans le cadre, une ligne par ${word('chapitre', 'partie')}.`, 'warn', { key: 'pe' }); refocus('#pePaste'); return; }
     if (ctx.isDocument(pasted)) { const t = pasted; pasted = ''; close(); ctx.readDocument('', t); return; }
-    const r = act('', () => P.graft(list(), ctx.readPlan(pasted)));
+    const r = act('', () => P.paste(list(), ctx.readPlan(pasted), ctx));
     if (!r) return;
     const ids = r.fresh;
-    past[past.length - 1].seen = ids[0];
+    const said = r.whole ? 'Le plan collé a pris la place du vôtre.' : '';
+    Object.assign(past[past.length - 1], said ? { said } : { seen: ids[0] });
     for (const x of ids) mine.add(x);
     pasted = '';
     leave();
     render();
-    showAll(ids);
-    flash(ids);
-    refocus(`${at(ids[0])} .pe-open`);
-    say(`${ids.length} parties ajoutées`);
+    if (ids.length) { showAll(ids); flash(ids); }
+    refocus(ids.length ? `${at(ids[0])} .pe-open` : '#peUndo');
+    if (said) told(said, 'le remet');
+    else say(`${ids.length} parties ajoutées`);
   }
 
   /* ---------- découper : répartir les pages écrites ---------- */
@@ -620,6 +651,7 @@ export function createPlanEdit(ctx) {
     touched = false;
     mine = new Set();
     offered = new Set();
+    shown = new Set();
     past = shut === ctx.snapshot() ? past.map(({ snap, mine: m }) => ({ snap, mine: m })) : [];
     first = { total: sumOf(list()), load: ctx.load(sumOf(list())) };
     openModal('planModal');
@@ -707,7 +739,8 @@ export function createPlanEdit(ctx) {
       keep();
       if (t.id === 'peName' && !t.value.trim()) { t.value = rowOf(on).title; grow(t); }       // un titre ne se vide pas
       numbers();
-    } else if (t.classList.contains('pe-have')) { t.value = fmt1(have[[...box.querySelectorAll('.pe-have')].indexOf(t)]); base = have.slice(); }
+    } else if (t.id === 'peNewN') noZero('peNewN', fresh.target);
+    else if (t.classList.contains('pe-have')) { t.value = fmt1(have[[...box.querySelectorAll('.pe-have')].indexOf(t)]); base = have.slice(); }
   });
   // Un document entier, collé à la place d'un plan : on le lit comme tel, avec ses titres et ses pages
   box.addEventListener('paste', e => {

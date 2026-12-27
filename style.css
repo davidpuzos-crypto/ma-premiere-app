@@ -158,7 +158,8 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -.005e
 .card-title { font-family: var(--serif); font-size: var(--f-lg); font-weight: 600; letter-spacing: -.005em; line-height: 1.25; }
 .card-sub { font-size: var(--f-sm); color: var(--ink-3); line-height: 1.4; }
 .card-head > .card-sub { white-space: nowrap; }
-.avatar { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--teal-100); color: var(--teal-700); font-size: var(--f-xs); font-weight: 600; }
+.avatar { position: relative; width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--teal-100); color: var(--teal-700); font-size: var(--f-xs); font-weight: 600; overflow: hidden; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 /* ---------- Jauges : fond du même ton que le remplissage, en plus clair ---------- */
 .meter { position: relative; display: block; height: 6px; border-radius: 3px; background: var(--meter-track); overflow: hidden; }
@@ -647,6 +648,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 
 .ch-drag-handle, .ss-drag-handle { flex: none; width: 18px; height: 30px; margin-left: -4px; display: grid; place-items: center; color: var(--ink-3); cursor: grab; user-select: none; touch-action: none; }
 .ch-drag-handle .ic, .ss-drag-handle .ic { width: 15px; height: 15px; }
+/* Au doigt, pas de poignée ici : le pouce qui fait défiler la page déplaçait une partie. L'ordre se change dans « Modifier » */
+@media (hover: none), (pointer: coarse) { .ch-drag-handle, .ss-drag-handle { display: none; } }
 @media (hover: hover) {
   .ch-drag-handle, .ss-drag-handle { position: absolute; left: -19px; margin: 0; opacity: 0; transition: opacity .12s; }
   .chapter-header:hover .ch-drag-handle, .subsection:hover .ss-drag-handle { opacity: 1; }
@@ -701,6 +704,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .pe-shut .ic { width: 16px; height: 16px; stroke-width: 2; transform: rotate(180deg); }
 .pe-row.flash { animation: flash 1.4s ease; }
 .pe-sub { padding-left: 24px; }
+.pe-fold button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 0 0 56px; border: none; border-bottom: 1px solid var(--line); background: none; font-size: var(--f-sm); color: var(--ink-2); text-align: left; }
+.pe-fold .ic { width: 14px; height: 14px; stroke-width: 2; color: var(--ink-3); }
 @media (hover: hover) {
   .pe-open:hover .pe-t { text-decoration: underline; text-decoration-color: var(--line-2); text-underline-offset: 4px; }
   .pe-step button:hover { background: var(--paper-2); }
@@ -781,6 +786,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* Pendant qu'on glisse, rien ne bouge sous le doigt : seul ce qu'on déplace se replie */
 .pe-drag .pe-subs, .pe-drag .pe-panel { display: none; }
 .pe-ghost { opacity: .35; }
+.pe-held #peFoot { pointer-events: none; }                                  /* une ligne est sous le doigt : elle passe derrière les boutons du bas */
 .pe-drag { background: var(--card); box-shadow: var(--shadow); }
 
 /* ---------- Écrits de groupe : créer, se répartir, inviter, rejoindre (equipe.js) ---------- */
@@ -1004,6 +1010,8 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .live-ask { display: flex; align-items: flex-start; gap: 10px; margin-top: 9px; padding-top: 9px; border-top: 1px solid var(--line-2); font-size: var(--f-sm); line-height: 1.4; }
 .live-ask span { flex: 1; min-width: 0; }
 .live-ask .lk-btn { flex: none; font-weight: 600; }
+.live-ask.two { flex-wrap: wrap; gap: 8px 22px; }                    /* deux réponses : elles ont leur ligne */
+.live-ask.two span { flex: 1 1 100%; }
 @keyframes live-pulse { 0% { box-shadow: 0 0 0 0 rgba(35,107,69,.5); } 70%, 100% { box-shadow: 0 0 0 7px rgba(35,107,69,0); } }
 
 .week { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -1338,6 +1346,31 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .promo-compose textarea:focus, .tk-form textarea:focus { outline: 2px solid var(--teal-600); outline-offset: -1px; border-color: var(--teal-600); }
 .promo-compose textarea::placeholder, .tk-form textarea::placeholder { color: var(--ink-3); }
 #promoSend { grid-column: 3; align-self: end; }
+#promoFace { position: relative; }
+.face-add { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 20px; height: 20px; border: 2px solid var(--card); border-radius: 50%; background: var(--saf-400); color: var(--ink); }
+.face-add .ic { width: 12px; height: 12px; stroke-width: 2.6; }
+.promo-intro { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--f-sm); line-height: 1.45; color: var(--ink-2); }
+.promo-intro > span { flex: 1; min-width: 0; }
+.promo-intro .link-btn { flex: none; }
+.promo-compose.open .promo-intro { display: none; }
+@media (max-width: 599px) {
+  /* Une seule ligne : les publications restent en haut de l'écran */
+  .promo-intro { justify-content: space-between; margin: -4px 0 -12px; padding-top: 0; }
+  .promo-intro > span { display: none; }
+}
+
+/* Ma fiche : la photo, et le cadre où la placer */
+.pp-photo { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+.pp-photo .post-avatar .avatar { width: 72px; height: 72px; font-size: 1.24rem; }
+.pp-acts { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; }
+.pp-photo .form-hint { margin-top: 6px; }
+.pp-crop { display: grid; justify-items: center; gap: 12px; margin-bottom: 20px; }
+.pp-frame { position: relative; width: 220px; height: 220px; border-radius: 50%; overflow: hidden; background: var(--paper); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pp-frame:active { cursor: grabbing; }
+.pp-frame:focus-visible { outline: 2px solid var(--teal-600); outline-offset: 3px; }
+.pp-frame img { position: absolute; max-width: none; pointer-events: none; -webkit-user-drag: none; }
+.pp-zoom { display: flex; align-items: center; gap: 12px; font-size: var(--f-sm); color: var(--ink-2); }
+.pp-zoom input { width: 170px; height: 44px; accent-color: var(--teal-700); }
 .feed-item { padding: 14px 0; border-top: 1px solid var(--line); }
 .feed .feed-item:first-child, .fw-notes .feed-item:first-child { border-top: none; padding-top: 4px; }
 .fd-head { font-size: var(--f-xs); color: var(--ink-3); }
@@ -1350,7 +1383,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* La fiche d'un membre */
 .fw-cover { height: 132px; margin: -26px -28px 0; background: var(--teal-800); }
 .fw-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.fw-face { position: relative; width: 72px; height: 72px; margin: -38px auto 10px; border: 4px solid var(--card); font-size: 1.24rem; }
+.fw-face { width: 96px; height: 96px; margin: -56px auto 10px; border: 4px solid var(--card); font-size: 1.5rem; }
 :is(#fellowModal, #whatsNewModal, #methodsModal) .modal-x { background: var(--card); color: var(--ink); border-radius: 50%; }
 .fw-post { display: block; width: 100%; border: none; border-top: 1px solid var(--line); background: none; text-align: left; }
 .fw-post > span { display: block; }
@@ -1368,6 +1401,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .fw-notes { margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--line); text-align: left; }
 .fw-bio { max-width: 420px; margin: 10px auto 0; text-align: center; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
 .fw-posts .menu-label { margin: 8px 0 2px; }
+.modal .fw-name { padding-right: 0; }
 .fw-more { display: flex; justify-content: center; gap: 6px 18px; flex-wrap: wrap; margin-top: 14px; }
 .fw-more .link-btn { font-size: var(--f-xs); color: var(--ink-3); }
 
@@ -1482,6 +1516,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .post-last:hover .post-all { text-decoration: underline; text-underline-offset: 3px; }
 .post-last.bare { display: block; }
 /* Personne n'a encore répondu : un champ qui attend, sous mon visage */
+.post-last.ask { align-items: center; }
 .post-last.ask .bubble { justify-self: stretch; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 19px; }
 .post-last.ask .bubble-t { color: var(--ink-3); }
 .post-last.ask .avatar .ic { width: 15px; height: 15px; }
@@ -1665,7 +1700,7 @@ button.cam-tile:hover .cam-im { box-shadow: 0 0 0 2px var(--cream-3); }
 
 .members { list-style: none; display: flex; flex-direction: column; margin: 0 -8px; }
 .member { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-radius: var(--r); }
-.member-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 8px; border: none; background: none; text-align: left; }
+.member-main { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 12px; padding: 10px 8px; border: none; background: none; text-align: left; }
 .member-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .member-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-meta { font-size: var(--f-xs); color: var(--ink-3); }
@@ -2247,6 +2282,9 @@ html.wr-full #newsBox, body:has(.modal-overlay:not(.hidden)) #newsBox { display:
   .pages-ctl .pg-btn.plus { margin-right: 0; }
   .pages-ctl .pg-btn:not(.plus) { margin-left: auto; }
   .pages-ctl .pages-input { margin-left: -4px; text-align: left; }
+  /* Le premier nombre se touche sans viser : tout ce qui est à sa gauche lui revient, sur la hauteur d'un doigt */
+  .pages-ctl { position: relative; z-index: 0; }
+  .pages-ctl::before { content: ''; position: absolute; z-index: -1; inset: -3px 104px -3px -14px; }
   .pages-ctl .pg-who { order: 1; flex: 0 1 auto; width: auto; min-width: 0; margin: 0 4px 0 10px; }
   .in-group .pages-ctl > :not(.pg-who) { flex: none; }      /* un prénom long se plie sur deux lignes ; un nombre, lui, ne se coupe pas */
   .pages-ctl .pg-who ~ .pg-btn { order: 2; }
@@ -2421,8 +2459,6 @@ html.wr-full #newsBox, body:has(.modal-overlay:not(.hidden)) #newsBox { display:
   .word-tools .linklike { align-self: flex-end; }
   .toc-head .btn { min-height: 44px; padding-inline: 12px; }
   @media (max-width: 389px) { .toc-head .btn .ic { display: none; } }
-  /* La poignée se prend sur toute la hauteur de la ligne, sans mordre sur le titre : à côté, on ouvrirait le clavier */
-  @media (hover: none) { .ch-drag-handle, .ss-drag-handle { position: relative; z-index: 1; align-self: stretch; width: 38px; height: auto; margin: -6px -5px -6px -19px; } }
   .dx-row { grid-template-columns: 24px minmax(0, 1fr); }
   .dx-map { grid-column: 2; }
   .dx-list { max-height: none; }        /* la feuille défile en entier : pas de petite liste à faire défiler dedans */

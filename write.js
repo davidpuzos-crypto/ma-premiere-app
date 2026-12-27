@@ -132,12 +132,12 @@ const KIND_LABEL = { save: 'Enregistré par vous', auto: 'Automatique', open: '�
  *   reste acquis et le texte s'y ajoute (ou non) ; credit(net, rework, cut, jour, partie) : journal du jour ; time(a, b) : un moment
  *   d'écriture ; addChapter(title, id?, en tête ?) → id ; renameChapter(id, title) ; renameSub(id, title) ;
  *   titlesMet(ids), orderMet(chId) : le texte a suivi les titres, ou l'ordre, du plan ; online() ;
- *   planOpen() : la fenêtre du plan est ouverte ; settled() : enregistre le plan tout de suite ; fresh() → true quand
+ *   planOpen() : la fenêtre du plan est ouverte ; settled() : enregistre le plan tout de suite ; leaving() : le même, quand la page disparaît ; fresh() → true quand
  *   le plan d'ici est celui du compte, 'busy' : à redemander, false : pas de réponse ;
  *   ui { esc, fmt1, fmtInt, toast, openModal, closeModal, icon, downloadBlob }
  */
 export function createWriter(host) {
-  if (!host.fresh || !host.zotero || !host.sign || !host.sheet || !host.texts.behind) renewPage();    // l'app.js d'avant ne sait pas dire si son plan est à jour, où est la bibliothèque Zotero, qui signe, ni imprimer une feuille ; et son texts.js, s'il est resté chargé, garderait ces textes autrement
+  if (!host.fresh || !host.zotero || !host.sign || !host.sheet || !host.leaving || !host.texts.behind) renewPage();    // l'app.js d'avant ne sait pas dire si son plan est à jour, où est la bibliothèque Zotero, qui signe, ni imprimer une feuille, ni partir d'un trait ; et son texts.js, s'il est resté chargé, garderait ces textes autrement, ou sans leur repère du jour
   const { texts, images, ui } = host;
   const { pens } = texts;                     // à plusieurs : qui écrit où (stylo.js) ; null seul
   const crew = host.crew || null;
@@ -156,6 +156,7 @@ export function createWriter(host) {
   const rescueKey = ch => `jdb_wr_rescue_${space}_${ch}`;      // les toutes dernières frappes d'un onglet qui se ferme
   const placeKey = `jdb_wr_place_${space}`;                    // où l'on en était dans chaque chapitre
   const typedKey = `jdb_wr_typed_${space}`;                    // les textes où l'on a écrit ici, et quand
+  const dueKey = ch => `jdb_wr_due_${space}_${ch}`;            // seul : on vient d'y taper, et ses pages ne sont pas encore comptées (l'appli y regarde en s'ouvrant : countLeft)
 
   let view = null;            // l'éditeur
   let cur = null;             // chapitre ouvert (objet du plan)
@@ -164,6 +165,8 @@ export function createWriter(host) {
   let dirty = false;          // texte modifié depuis le dernier enregistrement sur l'appareil
   let refused = false;        // l'appareil vient de refuser d'enregistrer
   let pending = false;        // suivi et envoi au compte à faire
+  let due = '';               // le texte que dueKey marque
+  let ending = false;         // la page se ferme ou passe derrière, et ce qui restait à compter se compte (creditSince)
   let saveT = 0;
   let trackT = 0;
   let paintT = 0;
@@ -246,8 +249,8 @@ export function createWriter(host) {
   let typed = true;           // le texte ouvert a été tapé ici aujourd'hui (ou il est encore vide)
   /** Les textes sont gardés sur un autre appareil : les pages que le plan donne à un chapitre viennent peut-être d'un texte de là-bas. */
   const faraway = () => vault() === 'device' && !!conf().dev && conf().dev !== host.dev;
-  /** Ce texte a été tapé ici aujourd'hui : il n'y avait rien ce matin, et moins de la moitié vient d'un collage. */
-  const typedHere = rec => !faraway() && (!filled(rec) || (!!rec.base && rec.base.d === host.today() && rec.base.pg <= 0.02 && (rec.base.got || 0) * 2 < rec.w));
+  /** Ce texte a été tapé ici aujourd'hui (ou ce jour-là) : il n'y avait rien le matin, et moins de la moitié vient d'un collage. */
+  const typedHere = (rec, day = host.today()) => !faraway() && (!filled(rec) || (!!rec.base && rec.base.d === day && rec.base.pg <= 0.02 && (rec.base.got || 0) * 2 < rec.w));
   /** Ce qu'on écrit dans l'éditeur compte, ou va compter dès qu'on y écrira. */
   const counting = () => tracking() || (conf().on === null && !host.linked());
   /** Autant de pages dans ce texte qu'au plan, à peu de chose près : c'est le même chapitre, il n'y a rien à demander ni à ajouter. */
@@ -354,8 +357,15 @@ export function createWriter(host) {
     const off = onScreen((s, was) => { if (shown && place === 'text' && pane() && s.h < was.h - 40) requestAnimationFrame(keepSight); });
     ac.signal.addEventListener('abort', off);
     on(HAND, 'change', spread);
-    on(document, 'visibilitychange', () => { if (!shown) return; if (document.hidden) { rescue(); flush(); } else followSoon(true); });
-    on(window, 'pagehide', () => { if (shown) { rescue(); flush(); } });
+    // La page se ferme ou passe derrière : ce qui n'est pas compté l'est, et part sans attendre la seconde habituelle (un téléphone peut la fermer sans rien dire)
+    const leave = () => {
+      const owed = dirty || pending;
+      if (owed && !crew) ending = true;
+      rescue();
+      flush().then(() => { ending = false; if (owed) host.leaving(); });
+    };
+    on(document, 'visibilitychange', () => { if (!shown) return; if (document.hidden) leave(); else followSoon(true); });
+    on(window, 'pagehide', () => { if (shown) leave(); });
     on(window, 'online', () => {              // ce qui attendait le réseau part, ce qui manquait arrive
       synced = false;
       F.repaintFigures(true);
@@ -713,6 +723,7 @@ export function createWriter(host) {
     edited = true;
     if (cur && host.blank()) host.begun(cur.id);          // les premiers mots : ce chapitre ouvert d'office entre au plan pour de bon
     if (!pending) { pending = true; firstPending = t; }
+    if (!crew && cur && due !== cur.id) { due = cur.id; try { localStorage.setItem(dueKey(due), '1'); } catch { /* stockage bloqué */ } }
     if (!span || t - span.b > SESSION_GAP) { if (span) host.time(span.a, span.b); span = { a: t, b: t + 20000 }; } else span.b = Math.max(span.b, t);
     setSaved('…');
     if (crew) claim();
@@ -771,7 +782,7 @@ export function createWriter(host) {
    */
   function rescue() {
     if (!dirty || !cur || !view || locked) return;
-    try { localStorage.setItem(rescueKey(cur.id), JSON.stringify({ at: Date.now(), doc: docJSON(), by: drifted(drift), ...(ground ? { from: ground.content } : {}) })); } catch { /* trop long pour ce filet : l'enregistrement normal suit */ }
+    try { localStorage.setItem(rescueKey(cur.id), JSON.stringify({ at: Date.now(), doc: docJSON(), by: drifted(drift), got: brought, ...(ground ? { from: ground.content } : {}) })); } catch { /* trop long pour ce filet : l'enregistrement normal suit */ }
   }
   /** Ce qu'un onglet fermé trop vite avait laissé dans le filet. Renvoie la fiche complétée, ou null. */
   async function takeRescue(ch) {
@@ -785,7 +796,10 @@ export function createWriter(host) {
     const doc = P.cleanDoc(left.doc);
     if (rec && ((rec.at >= left.at && !(crew && left.from)) || JSON.stringify(rec.doc) === JSON.stringify(doc))) return null;     // déjà enregistré par ailleurs ; à plusieurs, ce que le groupe a écrit depuis n'efface pas ces frappes, elles s'y fondent
     const c = P.count(doc);
-    return texts.save(ch.id, { doc, w: c.words, c: c.chars, title: ch.title, by: left.by, from: Array.isArray(left.from) ? left.from : null });
+    // Ces frappes comptent pour le jour où elles ont été faites, à partir du texte d'avant elles
+    const base = await dayMark(rec, ch.id, P.skeleton(subsOf(ch)), left.by, core.dayKey(new Date(left.at)));
+    const put = await texts.save(ch.id, { doc, w: c.words, c: c.chars, title: ch.title, by: left.by, from: Array.isArray(left.from) ? left.from : null, base, have: (rec || {}).have });
+    return left.got && put.base ? texts.patch(ch.id, { base: { ...put.base, got: (put.base.got || 0) + left.got } }) : put;
   }
 
   /** Ce que des citations remises en forme ont changé, en tout : { pg, w }. */
@@ -796,17 +810,10 @@ export function createWriter(host) {
     const told = drift;
     const by = drifted(told);
     const old = await texts.load(cur.id);
-    const put = await texts.save(cur.id, { doc: json, w: lastM.words, c: lastM.chars, title: cur.title, by, from: ground && ground.content });
+    const base = await dayMark(old, cur.id, openJson || P.emptyDoc(), by);
+    const put = await texts.save(cur.id, { doc: json, w: lastM.words, c: lastM.chars, title: cur.title, by, from: ground && ground.content, base, have: (old || {}).have });
     if (crew) ground = P.cleanDoc(json);
     drift = drift.filter(x => !told.includes(x));
-    // Le repère du jour se prend AVANT la première frappe de la journée : le texte tel qu'il était enregistré, ou, pour
-    // un chapitre encore jamais enregistré, tel qu'il s'est ouvert (vide, ou les titres de ses sous-parties posés
-    // d'office, que personne n'a écrits aujourd'hui). Tout ce qui s'y ajoute ensuite compte.
-    if (!old || !old.base || old.base.d !== host.today()) {
-      await settle(old);
-      const base = baseFrom(old && old.doc ? old.doc : openJson || P.emptyDoc(), cur.id);
-      await setBase({ ch: cur.id, have: (old || {}).have }, { ...base, pg: base.pg + by.pg, w: base.w + by.w });
-    }
     if (brought) {
       const n = brought;
       brought = 0;
@@ -826,7 +833,7 @@ export function createWriter(host) {
   }
 
   const layoutKey = () => JSON.stringify(layout());
-  const RULE = 4;             // la façon de compter les pages (sans les titres sans texte, ni le blanc des sauts de page) ; un repère d'avant est refait sans toucher au journal
+  const RULE = 5;             // la façon de compter les pages (sans les titres sans texte, ni le blanc des sauts de page ; OpenDyslexic à sa vraie taille) ; un repère d'avant est refait sans toucher au journal
   const called = new Map();   // texte dont le chapitre a quitté le plan → le titre qu'il portait
   const titleOf = id => { const at = Plan.find(host.chapters(), id); return at ? (at.ss || at.ch).title : called.get(id) || ''; };
   const pagesOf = (doc, id, lay = layout()) => P.measure(doc, lay, { title: titleOf(id) }).pages;
@@ -841,11 +848,24 @@ export function createWriter(host) {
   function baseFrom(doc, id) {
     return { d: host.today(), p: P.printsOf(doc), w: P.count(doc).words, pg: pagesOf(doc, id), lk: layoutKey(), m: RULE, a: 0, r: 0, c: 0 };
   }
+  /**
+   * Le repère du jour se prend AVANT la première frappe de la journée : le texte tel qu'il était enregistré, ou, pour
+   * un chapitre encore jamais enregistré, tel qu'il s'est ouvert (fresh : vide, ou les titres de ses sous-parties posés
+   * d'office, que personne n'a écrits aujourd'hui). Tout ce qui s'y ajoute ensuite compte. Il s'enregistre du même geste
+   * que le texte (texts.save) : une page fermée entre les deux laisserait un texte qui ne compterait pour aucun jour.
+   * null : ce texte a déjà le sien. by : ce que des citations remises en forme ont changé.
+   */
+  async function dayMark(old, id, fresh, by, day = host.today()) {
+    if (old && old.base && old.base.d === day) return null;
+    await settle(old);
+    const base = baseFrom(old && old.doc ? old.doc : fresh, id);
+    return { ...base, d: day, pg: base.pg + ((by || {}).pg || 0), w: base.w + ((by || {}).w || 0) };
+  }
   /** Ce repère est désormais celui de cette fiche. À plusieurs, seulement si le texte du groupe n'est pas arrivé entre-temps : il ferait passer pour à soi ce que les autres y ont écrit. */
   const setBase = (rec, base) => texts.patch(rec.ch, now => (crew && now.have !== rec.have ? {} : { base }));
   /** reset : le texte vient d'être remplacé, le repère se refait sur lui. t dit alors quand : une version gardée avant ne se compare plus à lui. */
   async function ensureBase(rec, reset = false) {
-    if (!reset && rec && rec.base && rec.base.d === host.today()) return rec.base;
+    if (!reset && rec && rec.base && rec.base.d === host.today()) return rebaseLayout(rec.base, rec);        // à l'ouverture, avant la première frappe : après, ce qu'on vient de taper se perdrait dans le repère refait
     if (!reset) await settle(rec);
     const base = { ...baseFrom(rec && rec.doc ? rec.doc : P.emptyDoc(), rec ? rec.ch : ''), ...(reset ? { t: Date.now() } : {}) };
     if (rec) await setBase(rec, base);
@@ -867,7 +887,15 @@ export function createWriter(host) {
     const delta = { a: r2(want.a - base.a), r: r2(want.r - base.r), c: r2(want.c - base.c) };
     if (!delta.a && !delta.r && !delta.c) return;
     host.credit(delta.a, delta.r, delta.c, base.d, rec.ch);
-    await setBase(rec, { ...base, a: r2(base.a + delta.a), r: r2(base.r + delta.r), c: r2(base.c + delta.c) });
+    const next = { ...base, a: r2(base.a + delta.a), r: r2(base.r + delta.r), c: r2(base.c + delta.c) };
+    // La page qui se ferme peut être tuée à tout instant : le plan et la journée partent d'un trait, et la marque retient ce qui vient d'être
+    // porté. Si la base de l'appareil n'a pas le temps d'enregistrer le repère, makeUp le remettra à jour : ni page perdue, ni page en double
+    if (ending && cur && cur.id === rec.ch) {
+      applyPlan({ id: rec.ch }, m);
+      host.leaving();
+      try { localStorage.setItem(dueKey(rec.ch), JSON.stringify({ d: base.d, was: [base.a, base.r, base.c], a: next.a, r: next.r, c: next.c })); } catch { /* stockage bloqué */ }
+    }
+    await setBase(rec, next);
   }
 
   /** Les phrases de a que b n'a pas : empreinte → { n : combien de fois, w : ses mots }. */
@@ -904,9 +932,14 @@ export function createWriter(host) {
     }
   }
 
-  /** Un repère d'un autre jour : ce qui n'avait pas eu le temps d'entrer au journal (onglet fermé d'un coup, minuit passé) est porté à ce jour-là. */
+  /**
+   * Un repère d'un autre jour : ce qui n'avait pas eu le temps d'entrer au journal (onglet fermé d'un coup, minuit passé) est porté à ce jour-là.
+   * Ce qui y est entré ne se recompte pas : une scène partie dans un autre chapitre passerait pour coupée, dès que l'autre a son repère d'un jour plus récent (carried).
+   */
   async function settle(rec) {
     if (!rec || !rec.base || !rec.doc || rec.base.d === host.today()) return;
+    const { a, r, c } = rec.base;
+    if (rec.tr === rec.at && (a || r || c)) return;              // tous à zéro : ce texte n'a peut-être commencé à compter que depuis (own)
     const ch = chapterOf(rec.ch);
     if (ch && owned(ch)) await creditSince(rec, P.measure(rec.doc, layout(), { title: ch.title }));
   }
@@ -914,9 +947,11 @@ export function createWriter(host) {
   /** La mise en page a changé depuis le repère (ici ou sur un autre appareil) : les pages du repère suivent, le journal ne bouge pas. */
   async function rebaseLayout(base, rec) {
     const lk = layoutKey();
-    if ((base.lk === lk && base.m === RULE) || !Number.isFinite(base.pg)) return base;
+    // Seule OpenDyslexic se mesurait autrement (4) : là où elle ne sert pas, le repère reste juste, et ce qui n'est pas encore au journal y entrera
+    const sound = base.m === RULE || (base.m === 4 && !(base.lk + JSON.stringify(rec.doc)).includes('OpenDyslexic'));
+    if ((base.lk === lk && sound) || !Number.isFinite(base.pg)) return base;
     let was = null;
-    try { was = base.lk && base.m === RULE ? pagesOf(rec.doc, rec.ch, P.cleanLayout(JSON.parse(base.lk), host.kind())) : null; } catch { was = null; }
+    try { was = base.lk && sound ? pagesOf(rec.doc, rec.ch, P.cleanLayout(JSON.parse(base.lk), host.kind())) : null; } catch { was = null; }
     const now = pagesOf(rec.doc, rec.ch);
     // pg peut devenir négatif : un chapitre écrit en entier aujourd'hui (repère 0) que l'on resserre garde ses pages du jour
     const next = { ...base, lk, m: RULE, pg: was === null ? r2(now - base.a) : r2(base.pg + now - was) };
@@ -966,6 +1001,7 @@ export function createWriter(host) {
       if (!back) applyPlan(ch, m);
     }
     await texts.patch(ch.id, { tr: rec.at });       // jusqu'où le suivi est passé (repris à l'ouverture si l'onglet se ferme avant)
+    counted(ch.id);
     if (back) {
       askedAt = 0;
       await claim();
@@ -982,6 +1018,14 @@ export function createWriter(host) {
       toast(`Personne ne s'occupe encore de « ${short(ch.title)} ».`, '', { key: 'wr-take', duration: 9000, action: { label: 'M\'en charger', fn: () => crew.take(ch.id) } });
     }
   }
+  /** La marque de ce texte : 1, ou ce que la page venait de porter au journal en se fermant (creditSince) ; null s'il n'en a pas. */
+  const owes = id => { try { return JSON.parse(localStorage.getItem(dueKey(id))); } catch { return null; } };
+  /** Le suivi est passé sur ce texte : la marque s'en va, sauf si l'on y a déjà retapé. */
+  function counted(id) {
+    if (cur && cur.id === id && (dirty || pending)) return;
+    if (due === id) due = '';
+    try { localStorage.removeItem(dueKey(id)); } catch { /* stockage bloqué */ }
+  }
   let ledger = Promise.resolve();
   /** À plusieurs, le suivi et l'arrivée du texte des autres peuvent se croiser : un seul des deux tient le journal à la fois. */
   const inLedger = fn => { if (!crew) return fn(); const p = ledger.then(fn); ledger = p.catch(() => {}); return p; };
@@ -996,10 +1040,10 @@ export function createWriter(host) {
    */
   function begin(ch, rec) {
     const had = planPages(ch);
-    if (!undecided(ch.id) || !counting() || (had >= 0.05 && !typedHere(rec))) return '';
+    if (!undecided(ch.id) || !counting() || (had >= 0.05 && !typedHere(rec, rec.base && rec.tr !== rec.at ? rec.base.d : host.today()))) return '';
     let news = '';
     if (!tracking()) { startCounting(); if (!conf().asked) news = 'here'; }
-    if (had >= 0.05) { host.keepPages(ch.id, true); news = 'add'; }
+    if (had >= 0.05) { host.keepPages(ch.id, true, true); news = 'add'; }
     conf().own[ch.id] = true;
     host.saveConf();
     return news;
@@ -1009,7 +1053,7 @@ export function createWriter(host) {
     toast(add ? `Ce texte s'ajoute à ce qui était noté pour «\u00A0${short(ch.title)}\u00A0» : ${pagesText(planPages(ch))} en tout.`
       : !typedHere(rec) ? `Ce texte compte maintenant dans ${ours} pages : ${pagesText(m.pages)}.`
         : `Ce que vous écrivez dans l'éditeur compte maintenant dans ${ours} pages.`, 'success',
-    { duration: 9000, key: 'wr-count', action: add ? { label: 'Changer', fn: () => act('change', ch.id) } : { label: 'Ne pas compter', fn: () => act('leave', ch.id) } });
+    { duration: 9000, key: 'wr-count', action: !up ? null : add ? { label: 'Changer', fn: () => act('change', ch.id) } : { label: 'Ne pas compter', fn: () => act('leave', ch.id) } });
   }
   /** Ce texte ne compte plus : la journée et le plan redeviennent ce qu'ils étaient sans lui. Ce qui était noté à la main reste. */
   async function uncount(ch) {
@@ -1392,7 +1436,7 @@ export function createWriter(host) {
     if (b.dataset.says === says) return;
     b.dataset.says = says;
     b.classList.toggle('done', safe);
-    b.innerHTML = safe ? `${icon('check', 'ic-sm')} ${says}` : says;
+    b.innerHTML = safe ? `${icon('check', 'ic-sm')} <span class="wr-save-t">${says}</span>` : says;
   }
   /**
    * « Enregistrer » : tout part tout de suite (appareil, compte, suivi) et le texte tel qu'il est entre dans les versions,
@@ -1492,7 +1536,7 @@ export function createWriter(host) {
     }
     const pagesTxt = m.empty ? '0 page' : `${fmt1(m.pages)} page${m.pages >= 1.95 ? 's' : ''}`;
     const h = locked === 'pen' && pens.holder(cur.id);                    // le bandeau défile avec le texte, pas cette ligne
-    $('wrChapN').innerHTML = h ? `${esc(crew.name(h.place))} écrit<span class="wr-chap-p"> · ${esc(pagesTxt)}</span>` : `${plural(m.words, 'mot')}<span class="wr-chap-p"> · ${esc(pagesTxt)}</span>`;      // en plein écran, sous le titre
+    $('wrChapN').innerHTML = `${h ? `${esc(crew.name(h.place))} écrit` : plural(m.words, 'mot')}<span class="wr-chap-p"> · ${m.empty ? '0' : fmt1(m.pages)}\u00A0p.</span>`;      // en plein écran, sous le titre : la place est comptée
     $('wrCount').innerHTML = `${wordsTxt(m.words)} · <strong>${pagesTxt}</strong><span class="wr-chars"> · ${fmtInt(m.chars)} signes${m.total > 1 ? ` · page ${cursorPage()} sur ${m.total}` : ''}</span>`;
   }
 
@@ -1762,13 +1806,28 @@ export function createWriter(host) {
       if (said === 'saved') await letGo(id); else if (!(cur && cur.id === id && (grip || claiming))) await pens.drop(id);
     }
   }
-  /** Ce qui attend dans ce navigateur part pour le groupe, que l'éditeur soit à l'écran ou non. Vrai s'il ne reste rien. */
+  /** Ce qui attend dans ce navigateur part pour le groupe, que l'éditeur soit à l'écran ou non. Vrai s'il ne reste rien. Seul, voir sendMine. */
   async function sendLeft() {
-    if (!crew || ac.signal.aborted || !host.online()) return false;
+    if (!crew) return sendMine();
+    if (ac.signal.aborted || !host.online()) return false;
     if (!started) { await texts.open(); pens.start(); }
     await catchUp();
     await parting;
     return ![...(await texts.all()).values()].some(r => r.dirty);
+  }
+  /** Seul : ce qu'un onglet fermé juste après la frappe n'a pas compté l'est, puis ces textes partent pour le compte. */
+  async function sendMine() {
+    if (!started) await texts.open();
+    // Dans l'ordre où l'on ouvre un texte : le filet, ce que le compte en sait (un autre appareil y a peut-être écrit depuis), le suivi, l'envoi
+    for (const ch of host.chapters().filter(c => owes(c.id))) await queue(() => alone([ch.id], async () => {
+      await takeRescue(ch);
+      const r = host.online() ? await texts.refresh(ch.id) : null;
+      if (ac.signal.aborted) return;
+      if (r) noteRemote(r.kind, true, ch.title);
+      await makeUp(ch);
+      if (r && r.kind !== 'blocked') pushNow(ch.id);                         // sans réponse du compte, il partira en ouvrant l'éditeur
+    }));
+    return true;
   }
   /** Rendre la place, une fois le texte et ses pages arrivés. Sinon elle se libérera d'elle-même, six minutes après mon dernier signe. */
   async function letGo(id) {
@@ -2004,7 +2063,7 @@ export function createWriter(host) {
     if (!crew) agree(ch, rec);
     else if (rec && (rec.dirty || rec.owe)) deliver(ch.id);  // écrit ici sans réseau, et pas encore parti ; ou ses pages pas encore au plan
     if (rec && !crew) {
-      await queue(async () => ensureBase(await texts.load(ch.id)));
+      await queue(async () => { await makeUp(ch); await ensureBase(await texts.load(ch.id)); });
       if (!cur || cur.id !== ch.id) return;
       queue(() => texts.snapshot(ch.id, 'open'));
       // Quelque chose n'était pas parti (onglet fermé d'un coup, réseau coupé) : le suivi et l'envoi reprennent là
@@ -2032,11 +2091,29 @@ export function createWriter(host) {
       for (const rec of (await texts.all()).values()) if ((rec.dirty || rec.owe) && !(cur && cur.id === rec.ch && (grip || claiming))) deliver(rec.ch);
       return;
     }
+    for (const ch of host.chapters()) if (owes(ch.id) && !(cur && cur.id === ch.id)) await alone([ch.id], () => makeUp(ch));
     for (const rec of (await texts.all()).values()) if (chapterOf(rec.ch) && !(cur && cur.id === rec.ch) && behind(rec)) await alone([rec.ch], () => tally(rec));
   }
+  /**
+   * L'onglet s'est fermé juste après la frappe : on fait pour ce texte ce que le suivi aurait fait quelques secondes plus tard (track). Le premier
+   * texte d'un chapitre se met à compter, et ses pages vont au jour où elles ont été écrites, même si l'on ne revient que le lendemain.
+   */
+  async function makeUp(ch) {
+    const rec = await takeRescue(ch) || await texts.load(ch.id);
+    const left = owes(ch.id);
+    if (rec && rec.doc && rec.base && (left || rec.tr !== rec.at)) {
+      const { d, was, ...done } = left || {};
+      const { a, r, c } = rec.base;
+      if (d === rec.base.d && String(was) === String([a, r, c])) { rec.base = { ...rec.base, ...done }; await setBase(rec, rec.base); }
+      const m = measureOf(rec);
+      const news = m.empty ? '' : begin(ch, rec);
+      if (owned(ch)) await tally(rec, m);
+      if (news) tellCounted(ch, news, rec, m);
+    }
+    counted(ch.id);
+  }
   const behind = rec => !!rec && (!crew || rec.dirty) && rec.tr !== rec.at && !!rec.base && !!rec.doc && tracked(rec.ch);
-  async function tally(rec) {
-    const m = measureOf(rec);
+  async function tally(rec, m = measureOf(rec)) {
     await creditSince(rec, m);
     await uncut(rec);
     applyPlan({ id: rec.ch }, m);
@@ -2444,9 +2521,11 @@ export function createWriter(host) {
     settled = Promise.race([run, new Promise(r => setTimeout(r, CITE_WAIT)).then(() => { late = true; })]);
   }
 
-  function noteRemote(kind, opening = false) {
-    if (kind === 'kept') toast('Ce chapitre a aussi été modifié sur un autre appareil : sa version est gardée dans l\'historique.', 'warn', { duration: 9000, hold: true });
-    else if (kind === 'took') toast('Texte mis à jour depuis un autre appareil. Ce que vous aviez écrit ici est gardé dans l\'historique.', 'warn', { duration: 9000, hold: true });
+  /** title : ce texte n'est pas à l'écran, on dit lequel. */
+  function noteRemote(kind, opening = false, title = '') {
+    const which = title ? `«\u00A0${short(title)}\u00A0»` : '';
+    if (kind === 'kept') toast(`${which || 'Ce chapitre'} a aussi été modifié sur un autre appareil : sa version est gardée dans l'historique.`, 'warn', { duration: 9000, hold: true });
+    else if (kind === 'took') toast(`${which ? `${which} : texte` : 'Texte'} mis à jour depuis un autre appareil. Ce que vous aviez écrit ici est gardé dans l'historique.`, 'warn', { duration: 9000, hold: true });
     else if (kind === 'remote' && !opening) toast('Texte mis à jour depuis un autre appareil.', '');
   }
 
@@ -2475,11 +2554,13 @@ export function createWriter(host) {
       const fresh = await texts.load(ch.id);
       if (fresh) await ensureBase(fresh, true);                           // rien de tout cela n'a été écrit ici aujourd'hui
       await seeWiped();
-      if (cur && cur.id === ch.id && owned(ch)) applyPlan(ch, lastM);
       if (cur && cur.id === ch.id) meetPlan();
     });
     banner(); paint();
     if (kind === 'took' || copied) { pending = true; queue(track); }       // la copie gardée ici part aussi vers le compte
+    // Les pages de ce texte viennent avec le compte de l'autre appareil, juste après lui. Les porter tout de suite au plan enverrait d'ici le
+    // compte entier, la journée d'avant par-dessus la sienne : on ne le fait que si, un peu plus tard, elles ne sont toujours pas arrivées.
+    else trackT = setTimeout(() => { if (cur && cur.id === ch.id && lastM && owned(cur)) applyPlan(cur, lastM); }, 4000);
     recheck(true);
   }
 
@@ -2557,10 +2638,12 @@ export function createWriter(host) {
     };
     // Même organisation que les autres pages : le contenu à gauche, le geste du moment à droite (en premier sur un téléphone)
     const tabs = host.projectTabs();
+    const full = recs.filter(filled);
+    const allWords = full.length > 1 ? ` ${plural(full.reduce((s, r) => s + r.w, 0), 'mot')} en tout.` : '';
     $('wrLib').innerHTML = `
       ${tabs ? `<div class="pj-tabs" role="group" aria-label="Mes projets">${tabs}</div>` : ''}
       <header class="page-head lib-h"><div><h1 class="page-title">${crew ? 'Nos' : 'Mes'} textes</h1>
-          <p class="page-lead">${crew ? 'Un texte pour chaque partie de notre plan. Tout le monde peut les lire ; une seule personne écrit dans un texte à la fois.' : last || syncing ? 'Un texte pour chaque partie de votre plan.' : !tracking() && host.linked() ? 'Vous écrivez dans votre document. Pour continuer ici, importez-le : chaque chapitre retrouvera sa place.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
+          <p class="page-lead">${crew ? 'Un texte pour chaque partie de notre plan. Tout le monde peut les lire ; une seule personne écrit dans un texte à la fois.' : last || syncing ? `Un texte pour chaque partie de votre plan.${allWords}` : !tracking() && host.linked() ? 'Vous écrivez dans votre document. Pour continuer ici, importez-le : chaque chapitre retrouvera sa place.' : 'Chaque partie de votre plan a son texte. Choisissez par laquelle commencer.'}</p></div>
         <div class="lib-a"><button type="button" class="btn btn-neutral btn-sm" onclick="writeDo('import')">Importer</button>
           ${last ? '<button type="button" class="btn btn-neutral btn-sm" onclick="writeDo(\'export\', \'all\')">Exporter</button>' : ''}</div></header>
       <div class="board lib-board">
@@ -2899,6 +2982,12 @@ export function createWriter(host) {
   }
 
   /* ---------- demander un nom ---------- */
+  /** Le nom proposé pour un nouveau texte, à la suite de ceux du plan : « Chapitre 4 ». */
+  function nextName() {
+    const list = host.chapters();
+    const said = list.map(c => /^(Chapitre|Partie)\s+(\d+)/i.exec(c.title)).filter(Boolean);
+    return said.length ? `${said[said.length - 1][1]} ${Math.max(...said.map(m => Number(m[2]))) + 1}` : `${crew ? 'Partie' : 'Chapitre'} ${list.length + 1}`;
+  }
   /** Une petite fenêtre du site, avec une ligne à remplir. Renvoie ce qui est écrit, ou null si l'on referme sans répondre. */
   /** Une question, une ligne à remplir. pages : un nombre de pages prévues est demandé avec ; la réponse est alors { title, pages }. */
   function ask({ title, value = '', hint = '', ok = 'Enregistrer', pages = 0 }) {
@@ -3578,8 +3667,10 @@ export function createWriter(host) {
     },
     newText: async () => {
       bar.close();
-      const is = await ask({ title: 'Nouveau texte', hint: `Son titre, à changer quand vous voulez. Il s'ajoute à la fin de ${our} plan.`, ok: 'Commencer', pages: host.likelyPages() });
-      const id = is ? host.addChapter(is.title, '', false, false, is.pages) : null;
+      const name = nextName();
+      const is = await ask({ title: 'Nouveau texte', value: name, hint: `Son titre, à changer quand vous voulez. Il s'ajoute à la fin de ${our} plan.`, ok: 'Commencer', pages: host.likelyPages() });
+      if (is === null) return;
+      const id = host.addChapter(is ? is.title : name, '', false, false, is ? is.pages : 0);         // un titre effacé : celui qu'on proposait
       if (id) openChapter(id);
     },
     textMenu: async i => {

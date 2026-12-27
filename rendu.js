@@ -76,7 +76,7 @@ export function paceShift(was, now, days, fmt1, { short = false, must = 'Il faut
 
 /**
  * ctx, donné par app.js :
- *   state(), totals()   l'état en cours et ses pages ; words() : les mots du type d'écrit
+ *   state(), totals()   l'état en cours et ses pages (open : la longueur n'est pas encore choisie) ; words() : les mots du type d'écrit
  *   apply(fields, said) enregistre ces champs, redessine, et propose d'annuler
  *   aim(total)          vise ce nombre de pages : ce qui reste à écrire se partage la différence
  *   ui                  esc, fmt1, typo, icon, toast, openModal, closeModal
@@ -194,6 +194,7 @@ export function createDue(ctx) {
     if (p.is === 'none' && team()) return line('Donnez une date : les pages par semaine s\'affichent ici.');
     if (p.is === 'none') return line(`Donnez une date : vos pages par jour s'affichent ici.${ctx.state().deadline ? '' : ' Sans date, vos jours s\'enregistrent quand même.'}`);
     if (p.is === 'past') return line(d.byMonth ? 'Ce mois est déjà passé : vérifiez l\'année.' : 'Cette date est déjà passée : vérifiez l\'année.');
+    if (p.is === 'empty' && ctx.totals().open) return line('Dites aussi la longueur en tout, sur le tableau de bord : vos pages par jour s\'afficheront ici.');
     if (p.is === 'empty') return line(`Donnez un nombre de pages ${team() ? 'aux parties' : 'à vos chapitres'} : le calcul suivra.`);
     if (p.is === 'done') return line('Tout est écrit. Il ne reste plus qu\'à relire.');
     if (team()) {
