@@ -833,7 +833,7 @@ export function createWriter(host) {
   }
 
   const layoutKey = () => JSON.stringify(layout());
-  const RULE = 4;             // la façon de compter les pages (sans les titres sans texte, ni le blanc des sauts de page) ; un repère d'avant est refait sans toucher au journal
+  const RULE = 5;             // la façon de compter les pages (sans les titres sans texte, ni le blanc des sauts de page ; OpenDyslexic à sa vraie taille) ; un repère d'avant est refait sans toucher au journal
   const called = new Map();   // texte dont le chapitre a quitté le plan → le titre qu'il portait
   const titleOf = id => { const at = Plan.find(host.chapters(), id); return at ? (at.ss || at.ch).title : called.get(id) || ''; };
   const pagesOf = (doc, id, lay = layout()) => P.measure(doc, lay, { title: titleOf(id) }).pages;
@@ -865,7 +865,7 @@ export function createWriter(host) {
   const setBase = (rec, base) => texts.patch(rec.ch, now => (crew && now.have !== rec.have ? {} : { base }));
   /** reset : le texte vient d'être remplacé, le repère se refait sur lui. t dit alors quand : une version gardée avant ne se compare plus à lui. */
   async function ensureBase(rec, reset = false) {
-    if (!reset && rec && rec.base && rec.base.d === host.today()) return rec.base;
+    if (!reset && rec && rec.base && rec.base.d === host.today()) return rebaseLayout(rec.base, rec);        // à l'ouverture, avant la première frappe : après, ce qu'on vient de taper se perdrait dans le repère refait
     if (!reset) await settle(rec);
     const base = { ...baseFrom(rec && rec.doc ? rec.doc : P.emptyDoc(), rec ? rec.ch : ''), ...(reset ? { t: Date.now() } : {}) };
     if (rec) await setBase(rec, base);
@@ -947,9 +947,11 @@ export function createWriter(host) {
   /** La mise en page a changé depuis le repère (ici ou sur un autre appareil) : les pages du repère suivent, le journal ne bouge pas. */
   async function rebaseLayout(base, rec) {
     const lk = layoutKey();
-    if ((base.lk === lk && base.m === RULE) || !Number.isFinite(base.pg)) return base;
+    // Seule OpenDyslexic se mesurait autrement (4) : là où elle ne sert pas, le repère reste juste, et ce qui n'est pas encore au journal y entrera
+    const sound = base.m === RULE || (base.m === 4 && !(base.lk + JSON.stringify(rec.doc)).includes('OpenDyslexic'));
+    if ((base.lk === lk && sound) || !Number.isFinite(base.pg)) return base;
     let was = null;
-    try { was = base.lk && base.m === RULE ? pagesOf(rec.doc, rec.ch, P.cleanLayout(JSON.parse(base.lk), host.kind())) : null; } catch { was = null; }
+    try { was = base.lk && sound ? pagesOf(rec.doc, rec.ch, P.cleanLayout(JSON.parse(base.lk), host.kind())) : null; } catch { was = null; }
     const now = pagesOf(rec.doc, rec.ch);
     // pg peut devenir négatif : un chapitre écrit en entier aujourd'hui (repère 0) que l'on resserre garde ses pages du jour
     const next = { ...base, lk, m: RULE, pg: was === null ? r2(now - base.a) : r2(base.pg + now - was) };

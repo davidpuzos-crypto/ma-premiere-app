@@ -7430,6 +7430,59 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
+  await test('Éditeur : OpenDyslexic compte ses vraies pages, et la journée ne prend pas la différence pour du texte écrit', async () => {
+    const uid = 'u_eddys';
+    const plan = ED_PLAN();
+    plan.writer = { store: 'account', dev: '', on: true, asked: true, typo: true, layout: { font: 'OpenDyslexic' }, own: { c1: true } };
+    const { ctx, page } = await newPage(browser, { user: { uid, email: 'dys@example.com' }, store: { [`users/${uid}/thesis/main`]: plan } });
+    const write = async n => {
+      await page.goto(BASE);
+      await page.waitForSelector('#tdPrimary');
+      await openEditor(page);
+      await edReady(page);
+      await page.waitForTimeout(400);
+      await typeAtEnd(page, SENT.repeat(n));
+      await page.waitForFunction(() => document.fonts.check('16px OpenDyslexic'));
+      await edSave(page);
+      // Les lignes telles que le navigateur les pose, sur une feuille A4 aux marges de 2,5 cm : 24,7 cm de texte
+      const real = await page.evaluate(() => {
+        const p = document.querySelector('#wrEditor .wr-text > p');
+        const s = document.getElementById('wrSheet');
+        const r = document.createRange();
+        r.selectNodeContents(p);
+        const rows = new Set([...r.getClientRects()].map(c => Math.round(c.top * s.offsetWidth / s.getBoundingClientRect().width / 8)));
+        return rows.size * parseFloat(getComputedStyle(p).lineHeight) / (24.7 / 2.54 * 96);
+      });
+      await edList(page);
+      await flush(page);
+      return { doc: await docOf(page, uid), real };
+    };
+    const { doc, real } = await write(30);
+    const now = pagesIn(doc, 'c1');
+    near(now, real + 0.1, 0.25, 'les pages comptées sont celles des feuilles, titre compris');
+    near(dayOf(doc), now, 0.06, 'au plan et à la journée');
+
+    // Le même texte, laissé par la version d'avant qui comptait un quart de moins : au plan, à la journée et dans le repère du jour
+    const old = Math.round(now * 77) / 100;
+    await page.evaluate(async ([u, day, v]) => {
+      const all = JSON.parse(localStorage.getItem('__fbstore'));
+      const d = all[`users/${u}/thesis/main`];
+      d.chapters[0].writtenPages = Math.round(v * 10) / 10;
+      Object.assign(d, { activity: { [day]: v }, wrote: { [day]: { c1: v } } });
+      localStorage.setItem('__fbstore', JSON.stringify(all));
+      const db = await new Promise((res, rej) => { const r = indexedDB.open('jdb-texts'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+      const docs = db.transaction('docs', 'readwrite').objectStore('docs');
+      await new Promise(res => { const g = docs.get(`${u}:c1`); g.onsuccess = () => { docs.put({ ...g.result, base: { ...g.result.base, m: 4, a: v } }).onsuccess = res; }; });
+      db.close();
+    }, [uid, TODAY, old]);
+    const after = (await write(4)).doc;
+    const more = pagesIn(after, 'c1') - now;
+    assert.ok(more > 0.2 && more < 0.8, `quatre phrases de plus : ${more} p.`);
+    near(dayOf(after), old + more, 0.1, 'la journée ne gagne que ces phrases');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
   /** De quoi écrire, fermer mal, et revenir sur le tableau de bord sans ouvrir « Écrire ». */
   async function edMortal(uid) {
     const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: ED_PLAN() } });
