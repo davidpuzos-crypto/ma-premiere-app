@@ -16732,6 +16732,12 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     assert.equal((await asked())[1][2], 'Ce sont 500 mots de plusenviron 1,1 page');
     await answer(2);
     assert.deepEqual(await facts(), [[7.4, 13.1, 0.9], 3.4, 2]);
+    // Écrits avec leur unité, ils s'y ajoutent aussi, sans question : le message le dit, et les retire
+    await type('c2', '400 mots');
+    await toastSeen(page, /^\+0,9\spage · /);
+    assert.deepEqual([await page.isVisible('#whenModal'), await facts()], [false, [[7.4, 14, 0.9], 4.3, 2]]);
+    await page.tap('.toast .toast-act >> text=Annuler');
+    assert.deepEqual(await facts(), [[7.4, 13.1, 0.9], 3.4, 2]);
     // Ce sont bien des pages, écrites avant : la journée n'en compte aucune
     await type('c3', '60,9');
     await asked();
