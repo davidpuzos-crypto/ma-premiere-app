@@ -38,19 +38,26 @@ const isBreak = n => n.type.name === 'hard_break';
 /** Sous un tel titre, des références ou une table : pas des phrases. */
 const LISTS = /^((biblio|webo|sito|filmo)graph|(references|sources)$|references |sources (et references|primaires|secondaires|imprimees|manuscrites)|sommaire|table (des|of)|liste des|index)/;
 
+/** Un résumé : le détecteur d'IA s'y trompe bien plus qu'ailleurs, et ne le lit pas. */
+const BRIEF = /^(?:resume|abstract|summary)(?: (?:et|de la these|du memoire|du projet|en francais|en anglais|francais|anglais|general|long|court|abstract|summary|resume|mots cles))*$/;
+/** Ses notes et ses citations : [[place, longueur, ce qu'on y lit]]. */
+const notesIn = node => { const out = []; node.forEach((n, at) => { if (/^(?:footnote|citation)$/.test(n.type.name)) out.push([at, n.nodeSize, n.textContent]); }); return out; };
+
 /** Ces parties-là ont le droit de rester générales. */
 const OPEN = /^(introduction|conclusion|resume|abstract|avant propos|preface|prologue|epilogue|remerciement|dedicace)/;
 
 /**
  * Les blocs d'un texte, dans l'ordre : [{ pos, text, kind, open }]. text a une lettre par position du document : la lettre i
  * se trouve à pos + 1 + i. kind : 'p', à relire ; 'h', un titre ; 'q', une citation longue ; '', ce qui ne se relit pas
- * (image, tableau, bibliographie). open : dans une introduction, une conclusion, un résumé. title : celui du chapitre.
+ * (image, tableau, bibliographie). open : dans une introduction, une conclusion, un résumé. brief : dans un résumé. notes : ses notes et
+ * ses citations, s'il en a. title : celui du chapitre.
  */
 export function blocksOf(doc, title = '') {
   const out = [];
   const top = normalizeTitle(title);
   let skip = LISTS.test(top) ? -1 : 0;           // le niveau du titre qui ouvre une bibliographie : elle va jusqu'au suivant de ce niveau
   let open = OPEN.test(top);
+  let brief = BRIEF.test(top) ? -1 : 0;          // … et celui qui ouvre un résumé
   doc.descendants((node, pos, parent) => {
     const { name } = node.type;
     if (name === 'table' || name === 'figure') { out.push({ pos, text: '', kind: '', open }); return false; }
@@ -59,9 +66,11 @@ export function blocksOf(doc, title = '') {
     if (name === 'heading') {
       const own = normalizeTitle(text);
       if (skip >= 0 && (!skip || node.attrs.level <= skip)) skip = LISTS.test(own) ? node.attrs.level : 0;
+      if (brief >= 0 && (!brief || node.attrs.level <= brief)) brief = BRIEF.test(own) ? node.attrs.level : 0;
       open = OPEN.test(top) || OPEN.test(own);
     }
-    out.push({ pos, text, kind: name === 'heading' ? 'h' : skip || node.attrs.bib ? '' : parent.type.name === 'blockquote' ? 'q' : 'p', open });
+    const notes = notesIn(node);
+    out.push({ pos, text, kind: name === 'heading' ? 'h' : skip || node.attrs.bib ? '' : parent.type.name === 'blockquote' ? 'q' : 'p', open, ...(brief ? { brief: true } : {}), ...(notes.length ? { notes } : {}) });
     return false;
   });
   return out;
@@ -69,10 +78,12 @@ export function blocksOf(doc, title = '') {
 
 /** Un document qui n'est pas dans l'éditeur, [{ text, kind, level }], dans la même forme : ses bibliographies ne se relisent pas non plus. */
 export function blocksFrom(items) {
-  let skip = 0;
+  let [skip, brief] = [0, 0];
   return items.map(({ text, kind, level = 1 }) => {
-    if (kind === 'h' && (!skip || level <= skip)) skip = LISTS.test(normalizeTitle(text)) ? level : 0;
-    return { pos: -1, text, kind: kind !== 'h' && skip ? '' : kind, open: false };
+    const own = kind === 'h' ? normalizeTitle(text) : '';
+    if (kind === 'h' && (!skip || level <= skip)) skip = LISTS.test(own) ? level : 0;
+    if (kind === 'h' && (!brief || level <= brief)) brief = BRIEF.test(own) ? level : 0;
+    return { pos: -1, text, kind: kind !== 'h' && skip ? '' : kind, open: false, ...(brief ? { brief: true } : {}) };
   });
 }
 

@@ -10,12 +10,14 @@
 
    Un extrait : six mots de suite, dont trois pleins si possible, un pour quatorze ou vingt mots. Un paragraphe recopié en porte
    plusieurs ; il en reste quand quelques mots ont été changés. Puis on resserre là où quelque chose répond :
-     HAL           les extraits par paquets, puis, dans les seuls documents retrouvés, les mots d'alentour cinq par cinq : on sait
-                   où l'emprunt commence et finit (HAL ne donne pas le texte de ses documents). Trop peu pour conclure : on relit
-                   en décalant de deux mots, et un emprunt très retouché se montre
+     HAL           les extraits par paquets, puis, dans les seuls documents retrouvés, les mots d'alentour cinq par cinq, de plus en
+                   plus loin tant que le bord répond : on sait où l'emprunt commence et finit (HAL ne donne pas le texte de ses
+                   documents). Trop peu pour conclure : on relit en décalant de deux mots, et un emprunt très retouché se montre
      Wikipédia     six ou sept suites par demande ; l'article retrouvé est téléchargé et comparé ici, à tout le texte ; un petit
                    passage est cherché une fois encore, pour savoir si plusieurs articles l'ont
      OpenAlex      deux extraits voisins qui doivent se trouver ensemble dans un même document ; on coupe en deux pour savoir où
+   Un serment, un engagement, un article de loi, une définition officielle : tout le monde les recopie. HAL le sait, puisque leurs
+   extraits sont dans des dizaines de documents : on n'en dit rien, quel que soit le service qui les a trouvés.
 
    Ce qui est retenu reste sur l'appareil : les empreintes des morceaux déjà cherchés, celles des passages retrouvés et la référence
    de leur source, jamais le texte. Un morceau inchangé n'est pas cherché deux fois en un mois.
@@ -24,7 +26,8 @@
    pas. Ne rien trouver ne prouve donc rien. Les mesures sont dans le README, « Chercher ce qui est déjà publié ».
 ============================================================ */
 import { low, plain, study } from './relecture.js';
-import { alike, bookOf, citedIn, EMPTY, quoted, RUN, wordsOf } from './emprunts.js';
+import { alike, besides, bookOf, citedIn, EMPTY, fold, nearly, quoted, RUN, SOURCED, wordsOf } from './emprunts.js';
+import { countWords } from './outline.js';
 import { sentencePrint } from './prints.js';
 
 export const SERVICES = ['HAL', 'Wikipédia', 'OpenAlex'];
@@ -46,11 +49,11 @@ const ELIDED = /^(?:[cdjlmnst]|qu|jusqu|lorsqu|puisqu|quoiqu)$/;
 const ADDRESS = /\S*@\S*|(?:https?:\/\/|www\.)\S+|\S+\.(?:fr|com|org|net|eu|edu)(?![\p{L}\p{N}])\S*/giu;      // courriel, compte, page web
 
 /**
- * Tous les textes donnés, l'un après l'autre : { words, pieces, count }.
+ * Tous les textes donnés, l'un après l'autre : { words, pieces, count } ; count : ses mots, comptés comme dans l'éditeur.
  *   words   [{ w, t, i, a, b, first, hole, stop, gap, name, shy }] : le mot, son texte, son paragraphe et sa place ; ce qui est dans une
  *           citation dont la source est donnée n'y est pas (hole : quelque chose manque juste avant) ; name : dans un nom propre, sans
  *           doute ; shy : ce mot ne part jamais
- *   pieces  [{ from, to, print, probes: [{ k, text, el }] }] ; el : une apostrophe s'y trouve, seul HAL la comprend
+ *   pieces  [{ from, to, count, print, probes: [{ k, text, el }] }] ; el : une apostrophe s'y trouve, seul HAL la comprend
  * texts : [{ blocks }] (relecture.js, blocksOf).
  */
 export function readAll(texts) {
@@ -88,8 +91,9 @@ export function readAll(texts) {
   const pieces = [];
   const every = words.length > LONG ? EVERY : FINER;
   let from = 0;
+  const count = (a, b) => { let n = 0; for (let k = a; k < b; k++) if (words[k].first || /\s/.test(words[k].gap)) n++; return n; };     // « l'école », « peut-être » : un seul mot
   const close = to => {
-    if (to - from >= SHORTEST) pieces.push({ from, to, print: sentencePrint(words.slice(from, to).map(x => x.w).join(' ')), probes: probesIn(words, from, to, every, often, stock) });
+    if (to - from >= SHORTEST) pieces.push({ from, to, count: count(from, to), print: sentencePrint(words.slice(from, to).map(x => x.w).join(' ')), probes: probesIn(words, from, to, every, often, stock) });
     from = to;
   };
   words.forEach((x, k) => {
@@ -97,7 +101,7 @@ export function readAll(texts) {
     if (n && (x.t !== words[k - 1].t || (x.first && n >= LEAST) || (x.stop && n >= PIECE) || n >= MOST)) close(k);
   });
   close(words.length);
-  return { words, pieces, count: words.length };
+  return { words, pieces, count: count(0, words.length) };
 }
 
 /** Les extraits d'un morceau : dans chaque coin de texte, six mots de suite qui ne courent pas les rues, dans une même phrase, sans nom propre ni chiffre. */
@@ -135,7 +139,8 @@ function probesIn(words, from, to, every, often, stock) {
 /* ------------------------------------------------------------
    CE QUI A DÉJÀ ÉTÉ CHERCHÉ
    memory : { seen: { empreinte d'un morceau: [jour, services] }, docs: { adresse: [service, titre, auteurs, année] },
-              found: [{ u, n, of, a: [[place, empreinte]] , d }] }. Des nombres et des références, jamais une phrase.
+              found: [{ u, n, of, a: [[place, empreinte]], d, m }] } ; m : plusieurs documents l'ont. Des nombres et des références,
+              jamais une phrase.
 ------------------------------------------------------------ */
 const MONTH = 30;                 // jours : au-delà, de nouveaux documents ont paru
 const KEEP = 400;                 // passages retenus, au plus
@@ -158,12 +163,26 @@ export function remember(raw, now) {
   out.found = out.found.slice(-KEEP);
   return out;
 }
+const speaks = (piece, name) => piece.probes.some(q => name === 'HAL' || !q.el);           // a-t-il ici de quoi chercher ?
 const done = (memory, piece, name) => { const x = memory.seen[piece.print.toString(36)]; return !!x && !!(x[1] & bit(name)); };
-/** Ce qui reste à chercher : { pieces, probes, words, days } ; days : depuis quand le reste est cherché (0 : aujourd'hui), null si rien ne l'est. */
+/**
+ * Ce qui reste à chercher : { pieces, words, probes, asks, by, days }. probes : combien d'extraits partiraient, à un service au moins ;
+ * asks : lesquels ; by : les mots qui restent à chacun, { nom: mots } ; days : depuis quand le reste est cherché (0 : aujourd'hui), null si rien ne l'est.
+ */
 export function leftIn(book, memory, services = SERVICES, now) {
-  const pieces = book.pieces.filter(p => p.probes.length && services.some(s => !done(memory, p, s)));
+  const out = { pieces: 0, words: 0, probes: 0, asks: [], by: Object.fromEntries(services.map(s => [s, 0])), days: null };
+  for (const p of book.pieces) {
+    const late = services.filter(s => speaks(p, s) && !done(memory, p, s));
+    if (!late.length) continue;
+    out.pieces++;
+    out.words += p.count;
+    out.asks.push(...(late.includes('HAL') ? p.probes : p.probes.filter(q => !q.el)));
+    for (const s of late) out.by[s] += p.count;
+  }
+  out.probes = out.asks.length;
   const seen = book.pieces.map(p => memory.seen[p.print.toString(36)]).filter(Boolean);
-  return { pieces: pieces.length, probes: pieces.reduce((n, p) => n + p.probes.length, 0), words: pieces.reduce((n, p) => n + p.to - p.from, 0), days: seen.length ? today(now) - Math.min(...seen.map(x => x[0])) : null };
+  if (seen.length) out.days = today(now) - Math.min(...seen.map(x => x[0]));
+  return out;
 }
 
 /** Un passage se reconnaît à des suites de cinq mots prises de place en place : il se retrouve même si le texte a changé autour, ou un peu dedans. */
@@ -255,9 +274,12 @@ const GAP = 25;                   // mots sans réponse à l'intérieur d'un pas
 const UNSAID = 10;                // mots de suite que l'on n'a pas demandés, au plus, pour les croire de ce passage : « Vasseur, Lemoine et Roy (2014) »
 const EVERYONE = 10;              // un extrait que tant de documents ont est l'expression de tout le monde
 const MANY = 4;                   // les mêmes mots dans tant de documents : une formule, l'article d'une loi, un remerciement
+const CROWD = 20;                 // … et dans davantage : tout le monde les recopie, quelle que soit la longueur
 const [FEW, HOLED, MUCH] = [20, 25, 60];     // mots retrouvés pour en parler : presque tous d'affilée ; avec des trous ; dans plusieurs documents
 const SAY = 7;                    // … et parmi eux, assez de mots pleins : dans HAL, une rencontre par hasard n'en a jamais plus de quatre ou cinq
 const SOME = 8;                   // documents regardés de près pour un même extrait, au plus
+const NEAR = 8 * FIVE;            // mots regardés de chaque côté de ce qui a répondu
+const AWAY = 3000;                // la connexion est tombée : on regarde de temps en temps si elle est revenue
 
 /** De quoi en parler ? Sinon c'est une formule, un titre, l'article d'une loi suivi de noms d'institutions. */
 const enough = ({ from, to, n, sure = n, many, says, named }) => says >= SAY && (many >= MANY ? sure - named >= MUCH : sure >= (n * 4 >= (to - from) * 3 ? FEW : HOLED));
@@ -295,7 +317,7 @@ function tilesIn(words, from, to, shift, t) {
 /**
  * Cherche dans les services demandés tout ce qui ne l'a pas encore été.
  *   book     readAll() ; memory : ce que l'on sait déjà, complété à mesure (keep() : le ranger)
- *   net      { fetch, signal, wait, now, lang } ; lang : 'fr' ou 'en', la langue de Wikipédia
+ *   net      { fetch, signal, wait, now, lang, online } ; lang : 'fr' ou 'en', la langue de Wikipédia ; online() : y a-t-il une connexion ?
  *   step(s)  où l'on en est : s.services[nom] = { done, all, wait, cut, how }, s.found (passages retrouvés cette fois)
  * wait : secondes avant le prochain essai ; cut : il n'a rien répondu, plutôt que demandé d'attendre.
  * how : '' en cours, 'done' tout est cherché, 'part' le service s'est lassé, 'mute' il ne répond pas, 'spent' sa limite du jour est atteinte.
@@ -303,22 +325,30 @@ function tilesIn(words, from, to, shift, t) {
  */
 export async function search(book, memory, net, { services = SERVICES, step = () => {}, keep = () => {} } = {}) {
   const { words, pieces } = book;
+  const probes = pieces.flatMap(p => p.probes);
   const wait = net.wait || pause;
   const out = { services: {}, found: 0, stopped: false, offline: false };
   const day = today(net.now);
   const taken = [];                              // ce qui est retrouvé cette fois : inutile de le chercher encore ailleurs
+  const heard = new Map();                       // le rang d'un extrait → combien de documents de HAL l'ont
+  /** Ce passage est-il à tout le monde ? De ses extraits que HAL a retrouvés, moins d'un sur trois est rare ; all : ceux qu'elle n'a pas comptent aussi. */
+  const common = (from, to, all = false) => {
+    const own = probes.filter(q => q.k >= from && q.k < to).map(q => heard.get(q.k)).filter(n => n > 0 || (all && n === 0));
+    return own.length > 0 && own.filter(n => n <= CROWD).length * 3 < own.length;
+  };
   const got = passage => {
     const { from, to, n, of = to - from, many = 1, doc } = passage;
-    if (!enough({ many, ...weigh(words.slice(from, to)), ...passage })) return;
+    if (!enough({ many, ...weigh(words.slice(from, to)), ...passage })) return null;
     const mark = anchors(words, from, to);
     const prints = new Set(mark.map(x => x[1]));
     memory.docs[doc.url] = [doc.service, doc.title, doc.by, doc.year];
-    // Le même passage, cherché de nouveau, ou écrit deux fois : le plus long des deux
-    const same = memory.found.find(f => f.u === doc.url && f.a.filter(x => prints.has(x[1])).length * 2 >= Math.min(f.a.length, mark.length));
-    if (same && same.n > n) same.d = day;
-    else memory.found = memory.found.filter(f => f !== same).concat({ u: doc.url, n, of, a: mark, d: day }).slice(-KEEP);
-    taken.push({ from, to, url: doc.url });
+    // Le même passage, cherché de nouveau, ou écrit deux fois : le plus long des deux. Un petit bout repris ailleurs garde sa place à lui
+    const same = memory.found.find(f => f.u === doc.url && Math.min(f.of, of) * 2 > Math.max(f.of, of) && f.a.filter(x => prints.has(x[1])).length * 2 >= Math.min(f.a.length, mark.length));
+    const one = same && same.n > n ? Object.assign(same, { d: day }) : { u: doc.url, n, of, a: mark, d: day, ...(many >= MANY ? { m: 1 } : {}) };
+    if (one !== same) memory.found = memory.found.filter(f => f !== same).concat(one).slice(-KEEP);
+    taken.push({ from, to });
     out.found++;
+    return one;
   };
   const mark = (all, name, as = name) => {
     for (const p of all) { const k = p.print.toString(36); const x = memory.seen[k] || [day, 0]; memory.seen[k] = [day, (x[0] === day || x[0] > day - MONTH ? x[1] : 0) | bit(as)]; }
@@ -327,6 +357,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     step(out);
   };
   let alive = false;                             // un service a répondu : la connexion est bonne
+  const offline = () => !!net.online && !net.online();
   /** Une demande, à son tour. Refusée parce qu'il y en a trop, elle attend ce que le service demande, puis on ralentit. */
   const turn = async (name, run, quick = false) => {
     const me = out.services[name];
@@ -339,6 +370,12 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
         over(net.signal);
         const cut = !!e.cut || e.name === 'TypeError' || e.name === 'AbortError';       // pas de réponse du tout
         if (!cut) me.known = alive = true;
+        if (cut && offline()) {                                                         // un tunnel, un Wi-Fi perdu : on attend, sans que cela compte
+          me.wait = AWAY / 1000; me.cut = true; step(out);
+          while (offline()) await wait(AWAY, net.signal);
+          me.wait = n = 0; step(out);
+          continue;
+        }
         // Ce qu'il demande ; refusée encore, de plus en plus. Un refus de Wikipédia sur trois arrive sans ses en-têtes : la page n'y voit qu'une réponse perdue
         const secs = cut ? (n > 1 ? 12 * n : 4) : e.later > 0 ? Math.max(e.later + 1, n > 1 ? 12 * n : 0) : 12 * n;
         if ((!cut && !e.later) || n >= (me.known || (alive && name === 'Wikipédia') ? TURNS : 2) || secs > LONGEST || (me.idle += secs) > PATIENCE) throw Object.assign(e, { cut });
@@ -370,10 +407,15 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     let docs = await turn(name, () => halDocs(net, all.map(q => q.text)));
     if (docs.all > docs.length) {                                                       // sans les suites que tout le monde écrit
       const rare = all.filter((q, k) => docs.filter(d => d[`f${k}`]).length <= EVERYONE);
-      if (rare.length && rare.length < all.length) { all = rare; docs = await turn(name, () => halDocs(net, all.map(q => q.text))); }
+      if (rare.length && rare.length < all.length) {
+        for (const q of all) if (!rare.includes(q)) heard.set(q.k, Infinity);
+        all = rare;
+        docs = await turn(name, () => halDocs(net, all.map(q => q.text)));
+      }
     }
-    const hits = all.map((q, k) => ({ k: q.k, docs: docs.filter(d => d[`f${k}`]) })).filter(h => h.docs.length);
-    for (const p of await tighten(hits, name)) got(p);
+    const hits = all.map((q, k) => ({ k: q.k, docs: docs.filter(d => d[`f${k}`]) }));
+    for (const h of hits) heard.set(h.k, h.docs.length);
+    for (const p of await tighten(hits.filter(h => h.docs.length), name)) got(p);
   });
   /** Les mots d'alentour, cinq par cinq, dans les documents qui ont répondu : où l'emprunt commence, où il finit, et si c'en est un. */
   const tighten = async (hits, name) => {
@@ -392,16 +434,25 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     }
     const has = (s, d, k, n) => { const at = s.docs.get(d); if (at) for (let j = 0; j < n; j++) at.add(k + j); };
     for (const s of spots) for (const h of hits) if (h.k >= s.from && h.k < s.to) { for (let j = 0; j < SIX; j++) s.asked.add(h.k + j); for (const { docid } of h.docs) has(s, docid, h.k, SIX); }
+    for (const s of spots) [s.lo, s.hi] = [s.from - NEAR, s.to + NEAR];                 // jusqu'où l'on a regardé
     const about = new Map();
-    /** Des suites de cinq mots, bout à bout à partir de ce décalage, cherchées dans les seuls documents de l'endroit. */
+    /** Quelque chose a-t-il répondu entre ces deux places ? */
+    const told = (s, a, b) => [...s.docs.values()].some(at => { for (let k = a; k < b; k++) if (at.has(k)) return true; return false; });
+    /** Des suites de cinq mots, bout à bout à partir de ce décalage, cherchées dans les seuls documents de l'endroit ; puis plus loin, là où le bord répond. */
     const sift = async (some, shift) => {
-      const tiles = some.flatMap(s => tilesIn(words, s.from - 8 * FIVE, s.to + 8 * FIVE, shift, words[s.from].t).filter(k => !s.tried.has(k)).map(k => ({ s, k, text: words.slice(k, k + FIVE).map(x => low(x.w)).join(' ') })));
-      for (const { s, k } of tiles) { s.tried.add(k); for (let j = 0; j < FIVE; j++) s.asked.add(k + j); }
-      for (const group of packs(tiles, x => [halCost(x.text), 1], ROOM - 900, HALF)) {
-        const only = [...new Set(group.flatMap(x => [...x.s.docs.keys()]))];
-        const docs = await turn(name, () => halDocs(net, group.map(x => x.text), { rows: only.length, only, more: ',uri_s,title_s,authFullName_s' }));
-        for (const d of docs) about.set(d.docid, d);
-        group.forEach(({ s, k }, i) => { for (const d of docs) if (d[`f${i}`]) has(s, d.docid, k, FIVE); });
+      for (let parts = some.map(s => [s, s.lo, s.hi]); parts.length;) {
+        const tiles = parts.flatMap(([s, a, b]) => tilesIn(words, a, b, shift, words[s.from].t).filter(k => !s.tried.has(k)).map(k => ({ s, k, text: words.slice(k, k + FIVE).map(x => low(x.w)).join(' ') })));
+        for (const { s, k } of tiles) { s.tried.add(k); for (let j = 0; j < FIVE; j++) s.asked.add(k + j); }
+        for (const group of packs(tiles, x => [halCost(x.text), 1], ROOM - 900, HALF)) {
+          const only = [...new Set(group.flatMap(x => [...x.s.docs.keys()]))];
+          const docs = await turn(name, () => halDocs(net, group.map(x => x.text), { rows: only.length, only, more: ',uri_s,title_s,authFullName_s' }));
+          for (const d of docs) about.set(d.docid, d);
+          group.forEach(({ s, k }, i) => { for (const d of docs) if (d[`f${i}`]) has(s, d.docid, k, FIVE); });
+        }
+        parts = [...new Set(parts.map(([s]) => s))].flatMap(s => {
+          const [before, after] = [told(s, s.lo, s.lo + GAP), told(s, s.hi - GAP, s.hi)];
+          return [...(before ? [[s, s.lo -= NEAR, s.lo + NEAR]] : []), ...(after ? [[s, s.hi, s.hi += NEAR]] : [])];
+        });
       }
     };
     const passages = s => [...s.docs].flatMap(([id, at]) => {
@@ -410,18 +461,23 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
       return runsOf(at, s.asked).map(r => {
         const [from, to] = edges(words, r.from, r.to);
         const peers = [...s.docs.values()].filter(x => [...x].filter(k => k >= r.from && k < r.to).length * 2 >= r.sure).length;   // ceux qui ont au moins la moitié de ces mots
-        return { from, to, n: r.to - r.from === r.n ? to - from : r.n, sure: r.sure, many: Math.min(s.many, peers), ...weigh(words.slice(r.from, r.to).filter((_, j) => at.has(r.from + j))), doc: { service: 'HAL', title: text1(d.title_s) || 'Document sans titre', by: names([].concat(d.authFullName_s || [])), year: Number(d.producedDateY_i) || 0, url: httpsOnly(d.uri_s) } };
+        const own = hits.filter(h => h.k >= r.from && h.k < r.to).map(h => h.docs.length);                                        // … et ceux qui ont chacun de ses extraits
+        return { from, to, n: r.to - r.from === r.n ? to - from : r.n, sure: r.sure, many: Math.min(...(own.length ? own : [s.many]), peers), ...weigh(words.slice(r.from, r.to).filter((_, j) => at.has(r.from + j))), doc: { service: 'HAL', title: text1(d.title_s) || 'Document sans titre', by: names([].concat(d.authFullName_s || [])), year: Number(d.producedDateY_i) || 0, url: httpsOnly(d.uri_s) } };
       }).filter(p => p.n * (p.n < 2 * FEW ? 3 : 4) >= p.to - p.from);
     });
     await sift(spots, 0);
-    // Plus que l'extrait, mais trop peu pour en parler : on regarde entre deux suites. Un emprunt très retouché s'y montre, une rencontre par hasard non
-    const unsure = spots.filter(s => [...s.docs.values()].some(at => at.size >= 2 * FIVE) && !passages(s).some(enough));
+    // Plus que l'extrait, mais trop peu pour en parler, ou plein de trous : on regarde entre deux suites. Un emprunt retouché s'y montre en entier, une rencontre par hasard non
+    const thin = all => !all.length || all.some(p => p.sure * 4 < (p.to - p.from) * 3);
+    const unsure = spots.filter(s => [...s.docs.values()].some(at => at.size >= 2 * FIVE) && thin(bestOf(passages(s).filter(enough))));
     if (unsure.length) await sift(unsure, 2);
-    return bestOf(spots.flatMap(passages));
+    const all = spots.flatMap(passages);
+    for (const p of all) if (common(p.from, p.to)) taken.push(p);                         // tout le monde l'écrit : on n'en dit rien, et on ne le cherche pas ailleurs
+    return bestOf(all.filter(p => !common(p.from, p.to)));
   };
 
   /* --- Wikipédia : l'article retrouvé est comparé ici, à tout le texte --- */
   const small = words.map((x, k) => ({ ...wordsOf(x.w)[0], k })).filter(x => x.w);
+  const fromWiki = [];                           // ce qu'elle a retrouvé cette fois
   const wiki = async (todo, name) => {
     const api = WIKI(net.lang || 'fr');
     const read = new Set();                      // les articles déjà comparés
@@ -456,12 +512,30 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
         const doc = { service: 'Wikipédia', title: text1(title), by: '', year: 0, url: `https://${net.lang || 'fr'}.wikipedia.org/wiki/${encodeURIComponent(text1(title).replace(/ /g, '_'))}` };
         for (const { from, to, n } of alike(small, bookOf(title, [text]))) for (const p of split(words, small[from].k, small[to - 1].k + 1)) {
           const own = Math.min(p.to - p.from, n < to - from ? Math.round(n * (p.to - p.from) / (to - from)) : p.to - p.from);
-          got({ ...p, n: own, many: own - weigh(words.slice(p.from, p.to)).named < MUCH && await stock(p) ? MANY : 1, doc });
+          const f = got({ ...p, n: own, many: own - weigh(words.slice(p.from, p.to)).named < MUCH && await stock(p) ? MANY : 1, doc });
+          if (f) fromWiki.push({ ...p, f });
         }
       }
     };
     await through(name, rough, pack(items.filter(x => x.far && rough.includes(x.of[0]))), look, FAR);
     await through(name, todo, pack(items.filter(x => !x.far)), look);
+  };
+  /** Un serment, une définition : Wikipédia les a, et tout le monde les recopie. HAL le sait : ce qu'elle n'a pas encore dit de ces passages lui est demandé. */
+  const judge = async () => {
+    if (!fromWiki.length || out.services.HAL.how !== 'done') return;
+    try {
+      const asks = probes.filter(q => !heard.has(q.k) && fromWiki.some(p => q.k >= p.from && q.k < p.to));
+      for (const group of packs(asks, q => [halCost(q.text), 1], ROOM, HALF)) {
+        const docs = await turn('HAL', () => halDocs(net, group.map(q => q.text)));
+        group.forEach((q, k) => heard.set(q.k, docs.filter(d => d[`f${k}`]).length));
+      }
+    } catch (e) { if (net.signal && net.signal.aborted) throw e; }                       // elle ne répond plus : ce qui est retrouvé reste
+    const not = new Set(fromWiki.filter(p => common(p.from, p.to, true)).map(p => p.f));
+    if (!not.size) return;
+    out.found -= fromWiki.filter(p => not.has(p.f)).length;
+    memory.found = memory.found.filter(f => !not.has(f));
+    keep();
+    step(out);
   };
 
   /* --- OpenAlex : deux extraits voisins ensemble. Il dit quel document les a, pas où : on cherche l'endroit en coupant en deux --- */
@@ -470,9 +544,10 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
     const find = async (what, quick, only) => {
       if (asks++ >= ENOUGH) throw new Error('assez pour cette fois');
       const { results, meta } = await turn(name, () => ask(net, `${ALEX}?${new URLSearchParams({ filter: `${only ? `openalex_id:${only},` : ''}fulltext.search.exact:${what}`, select: 'id', 'per-page': '5' })}`), quick);
-      return Object.assign((results || []).map(x => String(x.id).split('/').pop()), { late: !!(meta && meta.timed_out) });
+      const ids = (results || []).map(x => String(x.id).split('/').pop());
+      return Object.assign(ids, { late: !!(meta && meta.timed_out), all: Math.max(ids.length, Number((meta || {}).count) || 0) });
     };
-    const q = todo.flatMap(p => p.probes.filter(x => !x.el).map(x => ({ ...x, p })));
+    const q = todo.flatMap(p => p.probes.filter(x => !x.el && !(heard.get(x.k) > CROWD)).map(x => ({ ...x, p })));
     const close = (x, y) => !!x && !!y && words[x.k].t === words[y.k].t && Math.abs(x.k - y.k) <= 3 * EVERY;
     const pairs = [];
     const hop = Math.max(2, Math.ceil(q.length / (PAIRS * MOSTLY)));                    // un long texte : des paires plus espacées, pour rester dans ce qu'il permet
@@ -506,14 +581,14 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
           // Tous ses extraits y sont-ils ? Sinon, on ne compte que ceux dont on est sûr. Et combien de documents ont les mêmes mots ?
           const all = q.slice(first, last + 1).map(z => `"${z.text}"`);
           const full = all.length < 3 || (await find(all.join(' AND '), true, id)).length > 0;
-          spans.push({ from: q[first].k, to: q[last].k + SIX, n: full ? Infinity : SIX * (2 + x + y), many: (await find(left[a].text, true)).length });
+          spans.push({ from: q[first].k, to: q[last].k + SIX, n: full ? Infinity : SIX * (2 + x + y), many: (await find(left[a].text, true)).all });
           while (from < left.length && left[from].i <= last) from++;
         }
         const [d] = (await turn(name, () => ask(net, `${ALEX}?${new URLSearchParams({ filter: `openalex_id:${id}`, select: 'id,display_name,publication_year,authorships,doi,primary_location' })}`), true)).results || [];
         const url = d && (httpsOnly((d.primary_location || {}).landing_page_url) || httpsOnly(d.doi) || httpsOnly(d.id));
         if (!url) continue;
         const doc = { service: 'OpenAlex', title: text1(d.display_name) || 'Document sans titre', by: names((d.authorships || []).map(x => (x.author || {}).display_name)), year: Number(d.publication_year) || 0, url };
-        for (const s of spans) { const [from, to] = edges(words, s.from, s.to); got({ from, to, n: Math.min(s.n, to - from), many: s.many, doc }); }
+        for (const s of spans) if (s.many <= CROWD) { const [from, to] = edges(words, s.from, s.to); got({ from, to, n: Math.min(s.n, to - from), many: s.many, doc }); }
       }
     });
   };
@@ -537,6 +612,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
   // OpenAlex passe après HAL : ce que l'un a trouvé, l'autre l'a presque toujours aussi
   const first = services.filter(s => s !== 'OpenAlex').map(one);
   const later = services.includes('OpenAlex') ? [(first[0] || Promise.resolve()).then(() => one('OpenAlex'))] : [];
+  if (['HAL', 'Wikipédia'].every(s => services.includes(s))) later.push(Promise.all(first).then(judge));
   const ends = await Promise.allSettled([...first, ...later]);
   const bad = ends.find(x => x.status === 'rejected');
   if (bad && bad.reason.name !== 'AbortError') throw bad.reason;
@@ -550,7 +626,7 @@ export async function search(book, memory, net, { services = SERVICES, step = ()
 function bestOf(all) {
   const out = [];
   for (const p of all.sort((x, y) => y.n - x.n)) {
-    const same = out.find(x => x.from < p.to && x.to > p.from);
+    const same = out.find(x => (Math.min(x.to, p.to) - Math.max(x.from, p.from)) * 2 > p.to - p.from);
     if (!same) out.push(p);
     else if (p.n * 10 >= same.n * 9 && (p.doc.year || 9999) < (same.doc.year || 9999) && p.from >= same.from - FIVE && p.to <= same.to + FIVE) Object.assign(same, { doc: p.doc });
   }
@@ -599,9 +675,27 @@ const decode = s => s.replace(/&quot;/g, '"').replace(/&#0?39;/g, '\'').replace(
 /* ------------------------------------------------------------
    CE QUE L'ON EN DIT
 ------------------------------------------------------------ */
+/** La source de ce document est-elle donnée là ? Le nom d'un de ses auteurs, son adresse, ou le début d'un titre assez long pour ne pas être une expression. */
+function given(near, [service, title, by], url) {
+  const said = new Set((near.match(/\p{Lu}[\p{L}\p{M}]+/gu) || []).map(fold));           // un nom : avec sa majuscule, « Petit » n'est pas « petit »
+  const [s, head] = [fold(near), fold(title).slice(0, 30)];
+  return by.replace(/ et autres$/, '').split(' et ').map(x => (wordsOf(x).pop() || {}).w).some(w => w && w.length > 2 && said.has(w))
+    || s.includes(fold(url).replace(/^https?:\/\//, '')) || (head.length > 14 && s.includes(head)) || (service === 'Wikipédia' && s.includes('wikipedia'));
+}
+/** Un passage ne se coupe pas au milieu d'un mot : « l'école », « peut-être ». Il n'en finit pas non plus sur « l' ». */
+function whole(words, blocks, s) {
+  const tied = k => k > 0 && k < words.length && words[k].i === words[k - 1].i && words[k].a === words[k - 1].b + 1 && /['’ʼ-]/.test(blocks[words[k].i].text[words[k - 1].b]);
+  const full = s.n >= s.to - s.from;
+  while (tied(s.from)) s.from--;
+  while (tied(s.to)) if (ELIDED.test(low(words[s.to - 1].w)) && !tied(s.to - 1)) s.to--; else s.to++;
+  s.n = full ? s.to - s.from : Math.min(s.n, s.to - s.from);
+  return s;
+}
 /**
- * Les passages retrouvés, en remarques, dans le texte tel qu'il est maintenant. Celui qui a ses guillemets et sa source n'est plus
- * signalé ; ni celui que l'on garde (kept), ni ce qui vient d'un document écarté (mute : « doc: » et son adresse). found : ses mots.
+ * Les passages retrouvés, en remarques, dans le texte tel qu'il est maintenant. N'est plus signalé celui qui a ses guillemets et une
+ * source ; ni celui qui est dit autrement, et suivi de la source que voilà ; ni celui que l'on garde (kept), ni ce qui vient d'un document
+ * écarté (mute : « doc: » et son adresse). found : ses mots, comptés comme dans l'éditeur ; does : le bon geste, 'quote' (des
+ * guillemets) ou 'source' ; note : la source à ajouter, '' si elle y est ou si ce document n'est pas l'original.
  */
 export function published(blocks, memory, { kept = new Set(), muted = new Set(), cited = citedIn(blocks) } = {}) {
   if (!memory.found.length) return [];
@@ -618,22 +712,22 @@ export function published(blocks, memory, { kept = new Set(), muted = new Set(),
       for (const { base } of seen) { const near = seen.filter(y => Math.abs(y.base - base) <= 12); if (near.length > best.length) best = near; }
       if (!best.length || best.length * 5 < f.a.length * 2) break;
       const [from, to] = [Math.min(...best.map(y => y.k)), Math.max(...best.map(y => y.k)) + FIVE];
-      spots.push({ from, to, n: Math.min(to - from, f.n < f.of ? Math.round(f.n * (to - from) / f.of) : to - from), u: f.u, a: f.a.map(x => x[1]) });
+      spots.push({ from, to, n: Math.min(to - from, f.n < f.of ? Math.round(f.n * (to - from) / f.of) : to - from), u: f.u, m: !!f.m, a: f.a.map(x => x[1]) });
       seen = seen.filter(y => !best.includes(y));
     }
   }
   spots.sort((x, y) => x.from - y.from || y.to - x.to);
-  const whole = [];
+  const loans = [];
   for (const s of spots) {                                                             // la suite du même emprunt
-    const last = whole.find(x => x.u === s.u && s.from <= x.to + 12 && s.to > x.from - 12);
-    if (last) { const to = Math.max(last.to, s.to); last.n = Math.min(to - last.from, last.n + s.n - Math.max(0, Math.min(last.to, s.to) - s.from)); last.to = to; last.a.push(...s.a); } else whole.push({ ...s, a: s.a.slice() });
+    const last = loans.find(x => x.u === s.u && s.from <= x.to + 12 && s.to > x.from - 12);
+    if (last) { const to = Math.max(last.to, s.to); last.n = Math.min(to - last.from, last.n + s.n - Math.max(0, Math.min(last.to, s.to) - s.from)); last.to = to; last.a.push(...s.a); } else loans.push({ ...s, a: s.a.slice() });
   }
   const out = [];
-  for (const s of whole.sort((x, y) => y.n - x.n)) {                                    // le même passage, trouvé à plusieurs endroits
+  for (const s of loans.sort((x, y) => y.n - x.n)) {                                    // le même passage, trouvé à plusieurs endroits
     const same = out.find(x => Math.min(x.to, s.to) - Math.max(x.from, s.from) > (s.to - s.from) / 2);
     if (same) { if (s.u !== same.u) same.also.add(s.u); } else out.push({ ...s, also: new Set() });
   }
-  return out.sort((x, y) => x.from - y.from).map(s => {
+  return out.sort((x, y) => x.from - y.from).map(s => whole(words, blocks, s)).map(s => {
     const [service, title, by, year] = memory.docs[s.u];
     let marks = [];                                                                    // paragraphe par paragraphe : chacun a, ou non, ses guillemets et sa source
     for (let k = s.from; k < s.to; k++) { const { i, a, b } = words[k]; const m = marks[marks.length - 1]; if (m && m[0] === i) { m[2] = b; m[3]++; } else marks.push([i, a, b, 1]); }
@@ -641,19 +735,23 @@ export function published(blocks, memory, { kept = new Set(), muted = new Set(),
     marks = marks.filter(m => !(inside(m) || {}).sourced);
     const bare = marks.filter(m => !inside(m));
     if (bare.length) marks = bare;
-    const of = marks.reduce((n, m) => n + m[3], 0);
+    const of = marks.reduce((n, [i, a, b]) => n + countWords(blocks[i].text.slice(a, b)), 0);
     if (!of) return null;
     const [first, last] = [marks[0], marks[marks.length - 1]];
     const quote = bare.length ? null : inside(last);
-    const found = Math.max(1, Math.round(s.n * of / (s.to - s.from)));
+    const exact = s.n >= s.to - s.from;                                                // tous, noms et nombres à part : ils ne sont pas comparés
+    const some = exact ? of : Math.max(1, Math.min(of - 1, Math.round(s.n * of / (s.to - s.from))));
+    const cites = !quote && given(besides(blocks, first, last), memory.docs[s.u], s.u);
+    if (cites && !nearly(some, of)) return null;                                       // dit avec ses mots à soi, et la source est là
     const who = [by, year || ''].filter(Boolean).join(', ');
     return {
-      kind: 'web', from: [first[0], first[1]], to: [last[0], last[2]], marks: marks.map(m => m.slice(0, 3)), url: s.u, found, keep: [...new Set(s.a)], mute: [`doc:${s.u}`],
-      put: quote ? [quote.to, quote.long ? blocks[quote.to].text.trimEnd().length : quote.b] : null,
-      note: `${[by, `« ${title} »`, service === 'Wikipédia' ? service : year || '', s.u].filter(Boolean).join(', ')}.`,
+      kind: 'web', from: [first[0], first[1]], to: [last[0], last[2]], marks: marks.map(m => m.slice(0, 3)), url: s.u, name: quoted(title), found: some, keep: [...new Set(s.a)], mute: [`doc:${s.u}`],
+      put: quote ? [quote.to, quote.long ? blocks[quote.to].text.trimEnd().length : quote.b] : null, does: !quote && (exact || cites) ? 'quote' : 'source',
+      note: cites || s.m ? '' : `${[by, `« ${title} »`, service === 'Wikipédia' ? service : year || '', s.u].filter(Boolean).join(', ')}.`,
       title: quote ? 'Citation sans source' : 'Passage retrouvé',
-      why: `${found * 20 < of * 19 ? `${found} de ces ${of} mots` : `Ces ${of} mots`} sont aussi dans ${quoted(title)}${who ? `, ${who}` : ''} (${service})${s.also.size ? `, et dans ${s.also.size > 1 ? `${s.also.size} autres documents` : 'un autre document'}` : ''}.`,
-      tip: quote ? 'Ajoutez la source juste après.' : 'Repris ? Mettez-le entre guillemets, avec sa source.',
+      why: `${exact ? `Ces ${of} mots` : `${some} de ces ${of} mots`} sont aussi dans ${quoted(title)}${who ? `, ${who}` : ''} (${service})${s.also.size ? `, et dans ${s.also.size > 1 ? `${s.also.size} autres documents` : 'un autre document'}` : ''}.`,
+      tip: cites ? SOURCED[exact ? 'same' : 'nearly'] : s.m ? 'D\'autres documents les ont aussi. Une loi, une définition ? Citez plutôt le texte d\'origine.' : quote ? 'Ajoutez la source juste après.'
+        : exact ? 'Repris ? Vérifiez dans le document, puis mettez-les entre guillemets, avec la source.' : 'Repris ? Ajoutez la source, et des guillemets si c\'est mot pour mot.',
     };
   }).filter(Boolean);
 }

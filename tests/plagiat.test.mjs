@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import * as R from '../relecture.js';
 import * as P from '../plagiat.js';
+import { countWords } from '../outline.js';
 import { schema } from '../schema.js';
 import { dice, fakeServices, invent, retouch } from './faux-services.mjs';
 
@@ -80,7 +81,7 @@ const rnd = dice(7);
   const b = blocks(h('Le marché de Vasseur en 1743'), A, B, `Elle écrit : « ${Q} » (Vasseur, 2019).`, C, 'Trop court.');
   const book = read(b);
   const probes = book.pieces.flatMap(x => x.probes);
-  assert.equal(book.count, book.words.length);
+  assert.equal(book.count, countWords(book.words.map(x => (x.first ? ' ' : x.gap) + x.w).join('')));
   for (const { k, text: t } of probes) {
     assert.match(t, LINE, 'six mots, sans nom propre, ni chiffre, ni ponctuation');
     const own = book.words.slice(k, k + 6);
@@ -260,7 +261,7 @@ for (const pages of [10, 70]) {
   for (const w of [...parts.join(' ').matchAll(/\p{Ll}{5,}/gu)].map(x => x[0])) assert.ok(!kept.includes(w) || TITLE.includes(w), `« ${w} » : ce qui se retient n'a pas un mot du texte`);
   const same = network({ hal: [THESIS] });
   const again = await run(first, same, memory);
-  assert.deepEqual([same.sent.length, again.said.length, P.leftIn(read(first), memory)], [0, 1, { pieces: 0, probes: 0, words: 0, days: 0 }]);
+  assert.deepEqual([same.sent.length, again.said.length, P.leftIn(read(first), memory)], [0, 1, { pieces: 0, words: 0, probes: 0, asks: [], by: { HAL: 0, 'Wikipédia': 0, OpenAlex: 0 }, days: 0 }]);
   // Un paragraphe changé : lui seul repart, et les quelques phrases qui le touchent
   parts[2] = invent(rnd, 150);
   const next = blocks(...parts);
@@ -268,7 +269,7 @@ for (const pages of [10, 70]) {
   assert.ok(left.words >= 150 && left.words <= 250, `${left.words} mots sur ${read(next).count}`);
   const some = network({ hal: [THESIS] });
   await run(next, some, memory);
-  const far = pickFrom(parts[0], 0, 100).toLowerCase();
+  const far = pickFrom(parts[0], 0, 80).toLowerCase();
   for (const { says } of some.sent) for (const [, q] of says.matchAll(/"([^"]+)"/g)) assert.ok(!far.includes(q), q);
   assert.equal(P.leftIn(read(next), memory).words, 0);
   // Un mois plus tard, tout est à revoir : de nouveaux documents ont paru

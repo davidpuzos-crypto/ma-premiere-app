@@ -21,6 +21,7 @@
 import { closeHistory, Decoration, DecorationSet, Plugin, PluginKey, TextSelection } from './vendor/prosemirror/pm.js';
 import { blocksFrom, blocksOf, countOf, isFrench, mutedKeys, remarksOf } from './relecture.js';
 import { typo } from './humour.js';
+import { countWords } from './outline.js';
 
 const AGAIN = 700;               // la barre est ouverte : on relit un instant après la dernière frappe
 const QUIET = 2000;              // elle est fermée : après deux secondes sans frappe…
@@ -38,7 +39,8 @@ const UNSEEN = 'Les livres récents, les sites web, les articles payants et les 
 
 const fmtInt = n => n.toLocaleString('fr-FR');
 const cap = (s, n) => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
-const plural = (n, one, more = `${one}s`) => `${n} ${n > 1 ? more : one}`;
+const plural = (n, one, more = `${one}s`) => `${fmtInt(n)} ${n > 1 ? more : one}`;
+const among = some => some.join(', ').replace(/, ([^,]+)$/, ' et $1');
 
 /** Un fichier de texte ; un vieux « Bloc-notes » n'écrit pas ses accents comme les autres. */
 async function lettersOf(file) {
@@ -123,6 +125,7 @@ export function createReader(env) {
   let list = [];
   let i = 0;                  // celle qu'on lit ; list.length : la fin
   let gone = false;           // celle qu'on lisait vient d'être corrigée ; i est la suivante
+  let did = '';               // … par ce bouton : ce qu'il a fait
   let had = false;            // il y avait quelque chose à dire
   let told = false;           // ce que ces remarques ne disent pas : dit une fois par relecture
   let words = [''];           // un message, ou une attente : ce qui est dit, puis ce qu'on peut faire
@@ -136,7 +139,7 @@ export function createReader(env) {
   let book = null;            // le document que l'on compare : le temps de cette relecture
   let net = null;             // ce que la recherche en ligne a déjà vu et trouvé, lu sur l'appareil (plagiat.js, memory)
   let whole = false;          // elle porte sur tout le travail
-  let plan = null;            // ce qui partirait : { book, left }
+  let plan = null;            // ce qui partirait : { book, left, all }
   let hunt = null;            // la recherche en cours, ou en pause : { book, whole, id, texts, job, now, paused, stopped } ; id : le seul texte où l'on cherche
   let last = null;            // la dernière finie : ce que plagiat.js en dit, et son id
   let blocks = [];            // le texte, tel qu'il a été lu
@@ -261,10 +264,16 @@ export function createReader(env) {
   /** Sa ligne, dans « Plagiat ». */
   function state() {
     if (hunt) return `${hunt.paused ? 'En pause' : 'Recherche en cours'} : ${far()}.`;
-    const { days } = N.leftIn(own(), net);
-    if (days === null) return 'Dans HAL, Wikipédia et OpenAlex. Vous voyez d\'abord ce qui part.';
+    const left = N.leftIn(own(), net);
+    if (left.days === null) return 'Dans HAL, Wikipédia et OpenAlex. Vous voyez d\'abord ce qui part.';
     const n = LOOK.web().length;
-    return `${n ? passages(n) : settled([read()]) ? 'Tout est relu' : 'Rien de retrouvé'}. Cherché ${ago(days)}.`;
+    return `${n ? passages(n) : settled([read()]) ? 'Tout est relu' : left.by.HAL ? 'Recherche pas finie' : 'Rien de retrouvé'}. ${left.by.HAL ? undone(left) : `Cherché ${ago(left.days)}.`}`;
+  }
+  /** Ce qui n'est pas encore cherché : des mots, ou, si HAL a tout lu, les services qui n'ont pas fini. */
+  function undone({ by }) {
+    if (by.HAL) return `Il reste ${plural(by.HAL, 'mot')} à chercher.`;
+    const late = N.SERVICES.filter(s => by[s]);
+    return late.length ? `${among(late)} n'${late.length > 1 ? 'ont' : 'a'} pas tout lu.` : '';
   }
   /** Où elle en est, en mots : les trois services ensemble. */
   function far() {
@@ -291,8 +300,8 @@ export function createReader(env) {
     if (now.stopped) return 'Vous avez arrêté la recherche avant la fin.';
     return Object.entries(now.services).filter(([, x]) => x.how !== 'done').map(([name, x]) => (x.how === 'spent' ? `${name} a atteint sa limite du jour.` : !x.done ? `${name} n'a pas répondu.` : `${name} n'a pas tout lu.`)).join(' ');
   }
-  /** Mesuré : dix pages en une petite minute, cinquante en quatre, cent en cinq. */
-  const minutes = n => { const s = n * 0.2 + 10; return s < 50 ? 'moins d\'une minute' : `environ ${plural(Math.max(1, Math.round(s / 60)), 'minute')}`; };
+  /** Mesuré : dix pages en une minute, cinquante en trois ou quatre, cent en cinq ou six ; davantage quand un service fait attendre. */
+  const minutes = n => { const s = n * 0.2 + 40; return s < 50 ? 'moins d\'une minute' : `environ ${plural(Math.max(1, Math.round(s / 60)), 'minute')}`; };
   /** Il n'y a rien à montrer, ou plus rien : ce que l'on en dit. */
   function done() {
     if (of === 'web') return { title: 'Tout est relu.', body: beyond() };
@@ -317,38 +326,45 @@ export function createReader(env) {
       const back = HOME[of] || (of !== 'web' ? 'Plagiat' : hunt ? 'Recherche' : 'Résultat');
       const r = list[i];
       const nav = list.length > 0;
-      const over = of === 'ai' ? 'Ce passage ne ressemble plus à un texte d\'IA.' : 'Plus rien à signaler ici.';
+      const over = did || (of === 'ai' ? 'Ce passage ne ressemble plus à un texte d\'IA.' : 'Plus rien à signaler ici.');
       if (gone && (r || of === 'ai')) return { back, nav, title: over, acts: button('next', 'Suivant', true) };
       const foot = told ? '' : NOT_WHO[of] || '';
       if (r && r.wait) return { back, nav, title: r.title };
       if (!r) { const { title, body } = done(); return { back, nav, foot, title, body: body && say(body) }; }
+      // Le geste qui convient, puis « Je garde » ; ce qui vaut pour tout un document, en petit
       const acts = [
-        !r.put && /^(?:file|web)$/.test(r.kind) && button('quote', 'En faire une citation', true),
-        (r.put || r.note) && button('source', r.note ? 'Ajouter la source' : 'Ajouter une source', !!r.put),
-        r.url && `<a class="btn btn-neutral btn-sm" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${say('Voir le document')}</a>`,
+        r.does === 'quote' ? button('quote', r.note ? 'En faire une citation' : 'Mettre entre guillemets', true) : (r.put || r.does) && button('source', r.note ? 'Ajouter la source' : 'Ajouter une source', true),
         button('keep', 'Je garde'),
-        r.mute.length && button('mute', r.url ? 'Ignorer ce document' : 'Ne plus signaler'),
+        r.mute.length && !r.url && button('mute', 'Ne plus signaler'),
       ];
-      return { back, nav, foot, count: `${i + 1} sur ${list.length}`, title: r.title, body: `<span class="wr-rd-why">${say(r.why)}</span> ${say(r.tip)}`, acts: acts.filter(Boolean).join('') };
+      const spot = r.url ? r.why.indexOf(r.name) : -1;
+      const why = spot < 0 ? say(r.why) : `${say(r.why.slice(0, spot))}<a class="linklike" href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">${say(r.name)}</a>${say(r.why.slice(spot + r.name.length))}`;
+      return {
+        back, nav, foot, count: `${i + 1} sur ${list.length}`, title: r.title, acts: acts.filter(Boolean).join(''),
+        body: `<p><span class="wr-rd-why">${why}</span> ${say(r.tip)}</p>${r.url ? `<p class="wr-rd-j"><button type="button" class="linklike" data-rd="mute">${say('Ignorer ce document')}</button></p>` : ''}`,
+      };
     },
     send() {
       const { book: b, left } = plan;
       const n = left.probes;
+      const late = N.SERVICES.filter(s => left.by[s]);
       const size = c => `<small>${say(`(${fmtInt(c)} mots)`)}</small>`;
       const pick = rest.length ? `<div class="wr-rd-o">${[['', 'Ce texte', own().count], ['1', `Tout le travail, ${rest.length + 1} textes`, plan.all]].map(([v, name, c]) => `<label class="wr-check"><input type="radio" name="wrRdAll" value="${v}"${!!v === whole ? ' checked' : ''} /> <span>${say(name)} ${size(c)}</span></label>`).join('')}</div>` : '';
       const part = left.days !== null && left.words < b.count * 0.95 ? ' Le reste a déjà été cherché, et n\'a pas changé.' : '';
       return {
         back: 'Plagiat', title: 'Chercher ce qui est déjà publié',
-        body: `${pick}<p>${n ? say(`${n > 1 ? `${fmtInt(n)} extraits de six mots partiront` : 'Un extrait de six mots partira'} vers HAL, Wikipédia et OpenAlex.${part} Quand l'un d'eux est retrouvé, les mots d'alentour partent aussi : HAL peut recevoir, par petits bouts, la plus grande partie du texte.`) : say(`${whole ? 'Tout votre travail' : 'Tout ce texte'} a été cherché ${ago(left.days || 0)}, et n'a pas changé depuis.`)}</p>
+        body: `${pick}<p>${n ? say(`${n > 1 ? `${fmtInt(n)} extraits de six mots partiront` : 'Un extrait de six mots partira'} vers ${among(late)}.${left.by.HAL ? `${part} Quand l'un d'eux est retrouvé, les mots d'alentour partent aussi : HAL peut recevoir, par petits bouts, la plus grande partie du texte.` : ' HAL a déjà tout lu, et ne reçoit rien de nouveau.'}`) : say(`${whole ? 'Tout votre travail' : 'Tout ce texte'} a été cherché ${ago(left.days || 0)}, et n'a pas changé depuis.`)}</p>
           ${n ? `<p>${say('Ne partent jamais : vos titres, les nombres, et les mots à majuscule, donc les noms. Un entretien ou un dossier de patient partirait sans les noms : cherchez plutôt les autres chapitres.')}</p>
-          <p>${say(`Comptez ${minutes(n)}. Vous pouvez écrire pendant ce temps.`)}</p>` : ''}
-          ${open1 ? `<ol class="wr-rd-l">${b.pieces.filter(p => plan.fresh.has(p)).flatMap(p => p.probes).map(q => `<li>${esc(q.text)}</li>`).join('')}</ol>` : ''}`,
+          <p>${say(`Comptez ${minutes(n)}, parfois plus : ces services font attendre. Vous pouvez écrire pendant ce temps.`)}</p>` : ''}
+          ${open1 ? `<ol class="wr-rd-l">${left.asks.map(q => `<li>${esc(q.text)}</li>`).join('')}</ol>` : ''}`,
         acts: n ? button('send', 'Chercher', true) + button('extracts', open1 ? 'Cacher les extraits' : 'Voir les extraits') + button('back', 'Annuler') : button('afresh', 'Tout chercher de nouveau') + button('back', 'Annuler'),
       };
     },
     hunt() {
       const { paused, now } = hunt;
-      const waits = Object.entries((now || {}).services || {}).filter(([, x]) => x.wait).map(([name, x]) => `${name} ${x.cut ? 'n\'a pas répondu : nouvel essai dans' : 'demande d\'attendre'} ${plural(Math.ceil(x.wait), 'seconde')}.`).join(' ');
+      const late = Object.entries((now || {}).services || {}).filter(([, x]) => x.wait);
+      const waits = late.some(([, x]) => x.cut) && navigator.onLine === false ? 'Plus de connexion : la recherche reprendra d\'elle-même.'
+        : late.map(([name, x]) => (x.cut ? `${name} n'a pas répondu : nouvel essai dans un instant.` : `${name} demande d'attendre ${plural(Math.ceil(x.wait), 'seconde')}.`)).join(' ');
       const { n, here } = soFar(hunt);
       return {
         back: 'Plagiat', title: `${paused ? 'En pause' : 'Recherche en cours'} : ${far()}`,
@@ -359,23 +375,25 @@ export function createReader(env) {
     },
     sum() {
       const { here, there, n, words: w } = results();
-      const { days, pieces } = plan.left;
+      const { days, pieces, by } = plan.left;
       const all = whole ? plan.all : own().count;
       const calm = !n && settled([read(), ...rest.map(x => x.blocks)]);
-      const { stopped = false, offline = false } = lately() || {};
+      const { offline = false } = lately() || {};
+      const why = short();
       const more = !pieces && !whole && rest.length > 0 && N.leftIn(wide = wide || N.readAll(rest), net).pieces > 0;
       const list1 = there.map(x => `<button type="button" class="linklike" data-rd="other" data-id="${esc(x.id)}">${say(`« ${cap(x.title, 40)} » : ${passages(x.all.length)}`)}</button>`).join('');
       return {
-        back: 'Plagiat', title: n ? `${passages(n)}, ${fmtInt(w)} mots sur ${fmtInt(Math.max(all, w))}` : offline ? 'La recherche n\'a pas pu se faire.' : calm ? 'Tout est relu.' : 'Rien de retrouvé.',
-        body: `<p>${say([offline ? 'Vérifiez votre connexion, puis réessayez.' : short(), n ? 'Retrouvé ne veut pas dire copié : ce peut être une formule, une définition ou un texte de vous.' : offline ? '' : calm ? 'Ce qui a été retrouvé a sa source, ou vous le gardez.' : `Cela ne prouve rien : bien des textes n'y sont pas. ${beyond()}`].filter(Boolean).join(' '))}</p>${list1 ? `<p class="wr-rd-j">${list1}</p>` : ''}`,
-        acts: (here.length ? button('see', here.length > 1 ? (here.length < n ? 'Voir ceux de ce texte' : 'Les voir un par un') : here.length < n ? 'Voir celui de ce texte' : 'Le voir', true) : '') + (pieces ? button('ask', stopped || short() ? 'Continuer' : whole && !N.leftIn(own(), net).pieces ? 'Chercher dans tout le travail' : 'Chercher ce qui a changé', !here.length) : more ? button('wide', 'Chercher dans tout le travail') : '') + button('where', 'Où j\'ai cherché'),
+        back: 'Plagiat', title: n ? `${passages(n)}, ${fmtInt(w)} mots sur ${fmtInt(Math.max(all, w))}` : offline ? 'La recherche n\'a pas pu se faire.' : calm ? 'Tout est relu.' : by.HAL ? 'La recherche n\'est pas finie.' : 'Rien de retrouvé.',
+        body: `<p>${say((offline ? ['Vérifiez votre connexion, puis réessayez.'] : [why, !why || by.HAL ? undone(plan.left) : '',
+          n ? 'Retrouvé ne veut pas dire copié : ce peut être une formule, une définition ou un texte de vous.' : calm ? 'Ce qui a été retrouvé a sa source, ou vous le gardez.' : by.HAL ? '' : `Cela ne prouve rien : beaucoup de textes ne sont dans aucun de ces trois services. ${beyond()}`]).filter(Boolean).join(' '))}</p>${list1 ? `<p class="wr-rd-j">${list1}</p>` : ''}`,
+        acts: (here.length ? button('see', here.length > 1 ? (here.length < n ? 'Voir ceux de ce texte' : 'Les voir un par un') : here.length < n ? 'Voir celui de ce texte' : 'Le voir', true) : '') + (pieces ? button('ask', offline ? 'Réessayer' : whole && !N.leftIn(own(), net).pieces ? 'Chercher dans tout le travail' : 'Chercher le reste', !here.length) : more ? button('wide', 'Chercher dans tout le travail') : '') + button('where', 'Où j\'ai cherché'),
         foot: days === null ? '' : `Cherché ${ago(days)}.`,
       };
     },
     where: () => ({
       back: 'Résultat', title: 'Où j\'ai cherché',
-      html: `<dl class="wr-rd-w">${N.SERVICES.map(name => { const now = lately(); const x = now && now.services[name]; return `<div><dt>${say(name)}</dt><dd>${say(PLACES[name])}${x && x.how !== 'done' ? ` <b>${say(now.stopped ? 'La recherche s\'est arrêtée avant la fin.' : x.how === 'spent' ? 'Sa limite du jour est atteinte.' : x.done ? 'Il n\'a répondu que pour une partie du texte.' : 'Il n\'a pas répondu cette fois.')}</b>` : ''}</dd></div>`; }).join('')}
-        <div><dt>${say('Ce qui n\'y est pas')}</dt><dd>${say(`${UNSEEN} Ne rien trouver ne prouve donc rien. ${beyond()}`)}</dd></div></dl>`,
+      html: `<dl class="wr-rd-w">${N.SERVICES.map(name => { const now = lately(); const x = now && now.services[name]; const left = plan.left.by[name]; return `<div><dt>${say(name)}</dt><dd>${say(PLACES[name])}${left ? ` <b>${say(`${x && x.how === 'spent' ? 'Sa limite du jour est atteinte : il' : x && x.how === 'mute' ? 'Il n\'a pas répondu : il' : 'Il'} lui reste ${plural(left, 'mot')} à lire.`)}</b>` : ''}</dd></div>`; }).join('')}
+        <div><dt>${say('Ce qui n\'y est pas')}</dt><dd>${say(`${UNSEEN} Les noms et les nombres ne partent pas : ils ne sont donc pas comparés. Ne rien trouver ne prouve donc rien. ${beyond()}`)}</dd></div></dl>`,
     }),
     ai: () => A.views.ai(), aidoc: () => A.views.aidoc(), aiworth: () => A.views.aiworth(),
     busy: () => ({ title: words[0] }),
@@ -406,6 +424,7 @@ export function createReader(env) {
   }
   /** Montre ce qu'il y a à montrer : la barre d'abord, elle prend sa place ; puis le passage, à côté d'elle. */
   function show() {
+    did = '';
     paint();
     draw(true);
     if (at === 'list' && !gone && list[i]) {
@@ -590,17 +609,16 @@ export function createReader(env) {
   /** Ce qui partirait maintenant : ce texte ou tout le travail, moins ce qui a déjà été cherché. */
   function ready() {
     const b = whole ? N.readAll([{ blocks: read() }, ...rest]) : own();
-    const left = N.leftIn(b, net);
-    plan = { book: b, left, fresh: new Set(b.pieces.filter(p => N.leftIn({ pieces: [p] }, net).pieces)), all: whole ? b.count : own().count + (rest || []).reduce((n, x) => n + x.blocks.reduce((m, y) => m + (/[pq]/.test(y.kind) ? countOf(y.text) : 0), 0), 0) };
+    plan = { book: b, left: N.leftIn(b, net), all: whole ? b.count : own().count + (rest || []).reduce((n, x) => n + x.blocks.reduce((m, y) => m + (/[pq]/.test(y.kind) ? countWords(y.text) : 0), 0), 0) };
   }
   /** Chercher ; was : reprendre celle-là. La barre peut se fermer : la recherche avance, et le dit près du compteur. */
   async function searchOnline(was) {
-    const me = { ...(was || { book: plan.book, whole, id: whole ? '' : env.here().id, texts: [blocks, ...(whole ? rest.map(x => x.blocks) : [])] }), job: new AbortController(), now: null, paused: false, stopped: false };
+    const me = { ...(was || { book: plan.book, whole, id: whole ? '' : env.here().id, here: env.here().id, texts: [blocks, ...(whole ? rest.map(x => x.blocks) : [])] }), job: new AbortController(), now: null, paused: false, stopped: false };
     hunt = me;
     at = 'hunt';
     show();
     const keep = () => set(netStore, JSON.stringify(net));
-    const got = await N.search(me.book, net, { fetch: (...a) => fetch(...a), signal: me.job.signal, lang: isFrench(me.texts[0]) ? 'fr' : 'en' }, {
+    const got = await N.search(me.book, net, { fetch: (...a) => fetch(...a), signal: me.job.signal, lang: isFrench(me.texts[0]) ? 'fr' : 'en', online: () => navigator.onLine !== false }, {
       keep, step: now => { if (hunt !== me) return; me.now = now; if (at === 'hunt') paint(); else murmur(); },
     }).catch(e => { console.warn('Recherche en ligne :', e); return { services: {}, found: 0, stopped: false, offline: true }; });
     if (hunt !== me || me.paused) return;
@@ -608,6 +626,7 @@ export function createReader(env) {
     last = { ...got, id: me.id };
     const away = !lately();                                              // on lit maintenant un autre texte
     if (at === 'hunt') { go(away ? 'loans' : 'sum'); if (!away) return; }
+    if ((env.here() || {}).id === me.here) { me.texts[0] = read(); tally = {}; }     // on y a écrit depuis : ce qui est dit est vrai maintenant
     const { n } = soFar(me);
     murmur(n);
     if (at === 'loans' && !away) { paint(); return; }
@@ -697,8 +716,9 @@ export function createReader(env) {
     forget() { for (const k of Object.keys(memory)) remember(k, memory[k], true); paint(); toast('Tout sera de nouveau signalé.', 'success'); },
     /** On sait d'où vient le passage : sa source se met en note, juste après. Sinon, la fenêtre « Citer ». */
     source: () => edit(({ put, to, note }, view) => {
-      if (!note) { env.putCursor(start(put)); env.act('cite'); return; }
+      if (!note) { env.putCursor(start(put || to)); env.act('cite'); return; }
       view.dispatch(closeHistory(view.state.tr.insert(start(put || to), noteOf(view, note))));
+      did = 'La source est en note.';
       again();
     }),
     /** Des guillemets, paragraphe par paragraphe, et la source en note quand on la connaît : entière la première fois, puis « Ibid. ». */
@@ -710,6 +730,7 @@ export function createReader(env) {
       });
       const [b, , y] = marks[marks.length - 1];
       view.dispatch(closeHistory(tr.setSelection(TextSelection.create(tr.doc, tr.mapping.map(start([b, y]), -1)))));
+      did = note ? 'Les guillemets et la source y sont.' : 'Les guillemets y sont.';
       again();
     }),
   };
