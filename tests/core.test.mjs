@@ -5821,3 +5821,4 @@ await import('./partage.test.mjs');
 await import('./stylo.test.mjs');
 await import('./fusion.test.mjs');
 await import('./trace.test.mjs');
+await import('./portraits.test.mjs');

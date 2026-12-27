@@ -45,6 +45,9 @@ await ok('je mets ma fiche à jour', setDoc(doc(alice, 'profiles/alice'), profil
 await ok('fiche minimale (sans discipline ni année)', setDoc(doc(bob, 'profiles/bob'), (() => { const p = profile({ name: 'Et al.', notes: [], heat: {} }); delete p.field; delete p.year; delete p.joinedAt; delete p.v; return p; })()));
 await ok('fiche sans avancement (la personne le garde pour elle)', setDoc(doc(bob, 'profiles/bob'), profile({ name: 'Et al.', week: '', pct: 0, weekPages: 0, streak: 0, heat: {}, notes: [] })));
 await ok('une fiche se lit sans compte, par son lien', getDoc(doc(anon, 'profiles/alice')));
+await no('sans compte : pas la fiche de qui garde son avancement pour soi', getDoc(doc(anon, 'profiles/bob')));
+await ok('avec un compte, elle se lit', getDoc(doc(alice, 'profiles/bob')));
+await no('sans compte : une fiche inexistante ne se demande pas', getDoc(doc(anon, 'profiles/personne')));
 await ok('une fiche inexistante se demande sans erreur (sert à savoir si la promo est ouverte)', getDoc(doc(alice, 'profiles/personne')));
 await no('sans compte : pas de liste des fiches', getDocs(collection(anon, 'profiles')));
 await ok('connecté : liste des fiches, triée et limitée', getDocs(query(collection(bob, 'profiles'), orderBy('updatedAt', 'desc'), limit(100))));
@@ -165,6 +168,45 @@ await no('présentation trop longue', setDoc(doc(carol, 'profiles/carol'), membe
 await no('charte : seule la valeur 1 est admise', setDoc(doc(carol, 'profiles/carol'), member('carol', { cg: 2 })));
 await no('charte : pas de valeur approximative', setDoc(doc(carol, 'profiles/carol'), member('carol', { cg: true })));
 await ok('une fiche d\'avant la version 6 reste valable (site pas encore mis à jour sur un appareil)', setDoc(doc(alice, 'profiles/alice'), profile()));
+
+console.log('\nLa photo d\'un membre');
+/** Mettre une photo comme le fait l'application : elle et son numéro, dans le même envoi. */
+const photoOf = (over = {}) => ({ v: Date.now(), b: '/9j/' + 'A'.repeat(20000), at: serverTimestamp(), ...over });
+async function putPhoto(db, who, over = {}, ph) {
+  const p = photoOf(over), b = writeBatch(db);
+  b.set(doc(db, 'portraits', who), p);
+  b.update(doc(db, 'profiles', who), { ph: ph === undefined ? p.v : ph });
+  await b.commit();
+}
+await ok('puis-je en mettre une ? je demande la mienne, qui n\'existe pas encore', getDoc(doc(carol, 'portraits/carol')));
+await ok('je mets ma photo, et son numéro sur ma fiche', putPhoto(carol, 'carol'));
+await ok('j\'en change', putPhoto(carol, 'carol', { b: '/9j/' + 'B'.repeat(39996) }));
+await ok('connecté·e : je vois celle d\'un membre', getDoc(doc(bob, 'portraits/carol')));
+await no('sans compte : pas de photo, même avec le lien de la fiche', getDoc(doc(anon, 'portraits/carol')));
+await no('pas de liste des photos', getDocs(query(collection(dave, 'portraits'), limit(5))));
+await no('pas à la place de quelqu\'un d\'autre', setDoc(doc(dave, 'portraits/carol'), photoOf()));
+await no('trop lourde', putPhoto(carol, 'carol', { b: '/9j/' + 'A'.repeat(39997) }));
+await no('autre chose qu\'un JPEG', putPhoto(carol, 'carol', { b: 'iVBORw0KGgo' }));
+await no('pas du texte', putPhoto(carol, 'carol', { b: 12 }));
+await no('un champ en plus (un lien, un lieu…)', putPhoto(carol, 'carol', { url: 'https://exemple.org' }));
+await no('une date choisie par l\'appareil', putPhoto(carol, 'carol', { at: Timestamp.fromMillis(Date.now() - 86400000) }));
+await no('un numéro qui n\'en est pas un', putPhoto(carol, 'carol', { v: 'hier' }));
+await no('sur la fiche non plus', putPhoto(carol, 'carol', {}, 'hier'));
+await no('sans fiche : pas de photo', setDoc(doc(zoe, 'portraits/zoe'), photoOf()));
+await no('sans la charte (membre d\'avant la version 6) : pas de photo', setDoc(doc(alice, 'portraits/alice'), photoOf()));
+await no('exclu·e : pas de photo', setDoc(doc(bob, 'portraits/bob'), photoOf()));
+await no('je ne retire pas celle de quelqu\'un d\'autre', deleteDoc(doc(dave, 'portraits/carol')));
+await no('ni le numéro sur sa fiche', updateDoc(doc(dave, 'profiles/carol'), { ph: deleteField() }));
+{
+  const off = (db, who) => { const b = writeBatch(db); b.delete(doc(db, 'portraits', who)); b.update(doc(db, 'profiles', who), { ph: deleteField() }); return b.commit(); };
+  await ok('la modération retire une photo, et son numéro', off(erin, 'carol'));
+  await no('mais ne change rien d\'autre à la fiche', updateDoc(doc(erin, 'profiles/carol'), { bio: 'Autre chose' }));
+  await no('ni ne met un numéro', updateDoc(doc(erin, 'profiles/carol'), { ph: 5 }));
+  await no('ni une photo', setDoc(doc(erin, 'portraits/carol'), photoOf()));
+  await putPhoto(carol, 'carol');
+  await ok('je retire la mienne', off(carol, 'carol'));
+}
+await ok('l\'ancienne version du site réécrit ma fiche sans le numéro : elle le peut toujours', setDoc(doc(carol, 'profiles/carol'), member('carol')));
 
 console.log('\nPublier');
 const p1 = await publish(carol, 'carol');
@@ -685,7 +727,7 @@ console.log('\nÉcrits de groupe');
 
 console.log('\nQuitter la promo');
 await ok('je supprime ma fiche', deleteDoc(doc(alice, 'profiles/alice')));
-assert.equal((await getDoc(doc(anon, 'profiles/alice'))).exists(), false);
+assert.equal((await getDoc(doc(bob, 'profiles/alice'))).exists(), false);
 
 // Si les tests de bout en bout ont tourné avant (node tests/e2e.cjs), on rejoue ici, face aux vraies
 // règles, les écritures que l'application a réellement faites dans la promo.

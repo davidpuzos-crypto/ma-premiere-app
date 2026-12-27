@@ -63,9 +63,10 @@ service cloud.firestore {
         && (l.size() < 7 || okNote(l[6])) && (l.size() < 8 || okNote(l[7]));
     }
     // Depuis la version 6 du site, une fiche peut aussi porter le type d'écrit (kind), une courte
-    // présentation (bio) et l'accord sur la charte (cg). Les fiches d'avant restent valables telles quelles.
+    // présentation (bio) et l'accord sur la charte (cg) ; depuis la version 7.4, le numéro de sa photo (ph).
+    // Les fiches d'avant restent valables telles quelles.
     function okProfile(d) {
-      return d.keys().hasOnly(['v', 'name', 'field', 'year', 'pct', 'week', 'weekPages', 'streak', 'heat', 'notes', 'joinedAt', 'updatedAt', 'kind', 'bio', 'cg'])
+      return d.keys().hasOnly(['v', 'name', 'field', 'year', 'pct', 'week', 'weekPages', 'streak', 'heat', 'notes', 'joinedAt', 'updatedAt', 'kind', 'bio', 'cg', 'ph'])
         && d.keys().hasAll(['name', 'pct', 'week', 'weekPages', 'streak', 'heat', 'notes', 'updatedAt'])
         && d.name is string && d.name.size() >= 2 && d.name.size() <= 30
         && (!('field' in d) || (d.field is string && d.field.size() <= 30))
@@ -80,7 +81,8 @@ service cloud.firestore {
         && (!('joinedAt' in d) || (d.joinedAt is string && d.joinedAt.size() <= 30))
         && (!('kind' in d) || d.kind in ['these', 'memoire', 'rapport', 'livre', 'autre'])
         && (!('bio' in d) || (d.bio is string && d.bio.size() <= 160))
-        && (!('cg' in d) || d.cg == 1);
+        && (!('cg' in d) || d.cg == 1)
+        && (!('ph' in d) || (d.ph is int && d.ph > 0));
     }
 
     // Le rythme des publications : au plus une toutes les 30 secondes et 20 par jour ; pour les réponses,
@@ -109,9 +111,13 @@ service cloud.firestore {
     }
 
     match /profiles/{uid} {
-      allow get: if true;            // une fiche se consulte par son lien, sans compte
+      // Une fiche se consulte par son lien, sans compte, tant que la personne montre son avancement
+      allow get: if signedIn() || resource.data.week != '';
       allow list: if signedIn();     // la liste est réservée aux personnes connectées
       allow create, update: if isMe(uid) && notBanned() && okProfile(request.resource.data);
+      // La modération ne change qu'une chose à la fiche de quelqu'un d'autre : elle en retire la photo
+      allow update: if isAdmin() && !('ph' in request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ph']);
       allow delete: if isMe(uid) || isAdmin();
 
       // Encouragements : un par personne et par fiche, jamais pour soi-même
@@ -143,6 +149,19 @@ service cloud.firestore {
         // Il ne s'efface qu'une fois périmé (pas le jour même : il ne se remet pas à zéro à la demande)
         allow delete: if (isMe(uid) && resource.data.d < today()) || isAdmin();
       }
+    }
+
+    // ── La photo d'un membre (facultative) : un petit JPEG carré, redessiné sur son appareil ──
+    // Elle ne se voit qu'avec un compte, une à la fois ; sa fiche en porte le numéro (ph).
+    match /portraits/{uid} {
+      allow get: if signedIn();
+      allow create, update: if isMe(uid) && isMember()
+        && request.resource.data.keys().hasOnly(['v', 'b', 'at'])
+        && request.resource.data.v is int && request.resource.data.v > 0
+        && request.resource.data.b is string && request.resource.data.b.size() <= 40000
+        && request.resource.data.b[0:4] == '/9j/'
+        && request.resource.data.at == request.time;
+      allow delete: if isMe(uid) || isAdmin();
     }
 
     // ── Le fil : publications, réactions, réponses ─────────────────────────

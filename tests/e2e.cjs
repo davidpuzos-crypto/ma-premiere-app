@@ -3641,7 +3641,7 @@ async function begin(page, type, way) {
     // Refermer sans rejoindre n'engage à rien
     await page.tap('#tkJoin button');
     await page.waitForSelector('#promoModal:not(.hidden)');
-    await page.tap('#promoModal >> text=Annuler');
+    await page.tap('#promoModal button.btn:has-text("Annuler")');
     assert.equal(await stored(page, 'profiles/u_pas'), undefined);
     assert.ok(await page.isVisible('#tkJoin'));
     await page.tap('#tkJoin button');
@@ -3688,6 +3688,273 @@ async function begin(page, type, way) {
     await c.page.waitForFunction(k => window.__fbStore.get(k).r.u_garde === 'b', `posts/${c.ids.P1}`);
     assert.deepEqual(c.page._errors, []);
     await c.ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  // La photo d'un membre (portraits.js). FACES : ses règles sont posées ; sans `faces`, la promo telle qu'elle était avant elle
+  const FACES = { promo: true, social: true, faces: true };
+  const PH = 1765000000000;
+  /** Un dessin en base 64, sorti d'un navigateur : une moitié d'une teinte, une moitié de l'autre. */
+  const drawn = async (w, h, type = 'image/jpeg', left = '#b3261e', right = '#1f5e60') => {
+    const { ctx, page } = await newPage(browser);
+    const b = await page.evaluate(([w, h, type, left, right]) => {
+      const k = document.createElement('canvas'); k.width = w; k.height = h;
+      const g = k.getContext('2d'); g.fillStyle = left; g.fillRect(0, 0, w / 2, h); g.fillStyle = right; g.fillRect(w / 2, 0, w / 2, h);
+      return k.toDataURL(type, 0.8).split(',')[1];
+    }, [w, h, type, left, right]);
+    await ctx.close();
+    return b;
+  };
+  /** Les membres dont le visage porte une photo, dans une partie de la page. */
+  const facesIn = (page, sel) => page.$$eval(`${sel} [data-face]`, els => [...new Set(els.filter(e => { const i = e.querySelector('img'); return i && i.naturalWidth > 0; }).map(e => e.dataset.face))].sort());
+  /** Un membre du fil, avec ou sans photo, devant la promo ouverte. */
+  const faceOpen = async (uid, { tel = false, me = {}, priv = {}, more = {}, config = FACES } = {}) => {
+    const { ids, store } = feedStore();
+    const M = pid(5 * 3600e3, 'mmmmmmmm');
+    const doc = Object.assign(clone(V1_DOC), { version: 2, workType: 'memoire', trackedSince: addDays(TODAY, -20), activity: { [TODAY]: 2 } });
+    Object.assign(store, {
+      [`users/${uid}/thesis/main`]: doc,
+      [`users/${uid}/social/main`]: { cg: 1, ...priv },
+      [`profiles/${uid}`]: fellow('Page Blanche', { v: 2, kind: 'memoire', cg: 1, ...me }),
+      [`posts/${M}`]: { v: 1, uid, name: 'Page Blanche', kind: 'memoire', tag: '', t: 'Je reprends ce matin.', at: ts(5 * 3600e3), r: {}, nc: 0 },
+    });
+    for (const [k, v] of Object.entries(more)) store[k] = typeof v === 'function' ? v(store[k]) : v;
+    const o = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store, config, ...(tel ? { viewport: { width: 390, height: 844 }, touch: true } : {}) });
+    await o.page.goto(BASE);
+    await o.page.waitForSelector('#viewTabs:not(.hidden)', { state: 'attached' });      // au téléphone, les onglets sont en bas
+    await o.page.evaluate(() => setView('promo'));
+    await o.page.waitForSelector(`[data-post="${M}"]`);
+    return { ...o, ids, mine: M, card: () => stored(o.page, `profiles/${uid}`), kept: () => stored(o.page, `portraits/${uid}`), own: () => stored(o.page, `users/${uid}/social/main`) };
+  };
+
+  await test('Ma photo, au téléphone : proposée sous le champ, cadrée au doigt, vue partout, changée, puis retirée', async () => {
+    const uid = 'u_photo';
+    const wide = { name: 'IMG_2041.png', mimeType: 'image/png', buffer: Buffer.from(await drawn(900, 600, 'image/png'), 'base64') };
+    const { ctx, page, mine, card, kept, own } = await faceOpen(uid, { tel: true });
+    await page.waitForFunction(() => /^Une photo et deux lignes sur vous/.test(document.getElementById('promoIntroT').textContent));
+    assert.ok(await page.isVisible('#promoCompose #promoIntro'), 'proposée dans la carte où l\'on écrit');
+    await page.tap('#promoIntro >> text=Me présenter');
+    await page.waitForSelector('#ppPhoto:not(.hidden)');
+    assert.deepEqual([await plain(page, '#ppPick'), await page.isVisible('#ppDrop'), await page.isVisible('#ppFrameRow')], ['Ajouter une photo', false, false]);
+
+    // Un fichier qui n'est pas une image : dit, et rien ne change
+    await page.setInputFiles('#ppFile', { name: 'notes.jpg', mimeType: 'image/jpeg', buffer: Buffer.from('pas une image') });
+    await page.waitForSelector('.toast >> text=Cette image ne se lit pas ici');
+    assert.equal(await page.isVisible('#ppFrameRow'), false);
+
+    // En largeur, elle remplit le cadre ; le doigt la fait glisser jusqu'à son bord, jamais au-delà
+    await page.setInputFiles('#ppFile', wide);
+    await page.waitForSelector('#ppFrame img');
+    const place = () => page.$eval('#ppFrame img', i => [i.style.left, i.style.top, i.style.width].map(v => Math.round(parseFloat(v))));
+    assert.deepEqual(await place(), [-25, 0, 150]);
+    await page.locator('#ppFrame').scrollIntoViewIfNeeded();
+    const box = await page.locator('#ppFrame').boundingBox();
+    assert.ok(box.x >= 0 && box.x + box.width <= 390 && box.width >= 140, `le cadre tient dans l'écran (${Math.round(box.x)}, ${Math.round(box.width)})`);
+    const finger = await ctx.newCDPSession(page);
+    const cx = box.x + box.width / 2, cy = box.y + box.height / 2;
+    const touch = (type, pts) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y], id) => ({ x, y, id })) });
+    const top = await page.evaluate(() => document.querySelector('#promoModal .modal').scrollTop);
+    await touch('touchStart', [[cx - 40, cy]]);
+    for (const d of [-10, 20, 50, 80, 110]) await touch('touchMove', [[cx + d, cy + 6]]);
+    await touch('touchEnd', []);
+    assert.deepEqual(await place(), [0, 0, 150], 'arrêtée à son bord gauche');
+    assert.equal(await page.evaluate(() => document.querySelector('#promoModal .modal').scrollTop), top, 'la fenêtre, elle, n\'a pas défilé');
+    // Deux doigts l'agrandissent ; la réglette suit, et la ramène
+    await touch('touchStart', [[cx - 30, cy], [cx + 30, cy]]);
+    for (const d of [40, 50, 60]) await touch('touchMove', [[cx - d, cy], [cx + d, cy]]);
+    await touch('touchEnd', []);
+    const big = Number(await page.inputValue('#ppZoom'));
+    assert.ok(big > 1.8 && big < 2.2, `agrandie deux fois (${big})`);
+    await page.$eval('#ppZoom', r => { r.value = '1'; r.dispatchEvent(new Event('input', { bubbles: true })); });
+    await touch('touchStart', [[cx - 40, cy]]);
+    for (const d of [20, 80, 130]) await touch('touchMove', [[cx + d, cy]]);
+    await touch('touchEnd', []);
+    assert.deepEqual(await place(), [0, 0, 150]);
+    await page.fill('#ppBio', 'Mémoire de géographie. J\'écris tôt, avec un chat sur les notes.');
+    await still(page, '74-01-photo-cadrer.png');
+    await page.tap('#ppSave');
+    await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+
+    // Ce qui part : un carré de 256 pixels, le morceau choisi, et rien du fichier d'origine
+    const d = await kept(), c = await card();
+    assert.deepEqual(Object.keys(d).sort(), ['at', 'b', 'v']);
+    assert.deepEqual([c.ph, (await own()).ph], [d.v, d.v], 'le même numéro sur la fiche et dans ma copie');
+    assert.ok(d.b.length <= 40000 && !/IMG_2041/.test(Buffer.from(d.b, 'base64').toString('latin1')), `${d.b.length} caractères`);
+    const seen = await page.evaluate(async b => {
+      const i = new Image(); i.src = 'data:image/jpeg;base64,' + b; await i.decode();
+      const k = document.createElement('canvas'); k.width = i.width; k.height = i.height; const g = k.getContext('2d'); g.drawImage(i, 0, 0);
+      const red = x => { const [r, , bl] = g.getImageData(x, 128, 1, 1).data; return r > bl; };
+      return [i.width, i.height, red(10), red(180), red(205), red(250)];
+    }, d.b);
+    assert.deepEqual(seen, [256, 256, true, true, false, false], 'la partie gauche de la photo, comme dans le cadre');
+    assert.equal(c.bio, 'Mémoire de géographie. J\'écris tôt, avec un chat sur les notes.');
+
+    // On me voit : à côté du champ, sur ma publication, dans la liste des membres. L'invitation a fait son temps
+    await page.waitForFunction(id => { const i = document.querySelector(`[data-post="${id}"] [data-face] img`); return i && i.naturalWidth === 256; }, mine);
+    assert.deepEqual([await facesIn(page, '#promoFace'), await facesIn(page, '#promoFeed'), await page.isVisible('#promoIntro')], [[uid], [uid], false]);
+    await page.evaluate(() => promoDo('pane', 'members'));
+    await page.waitForSelector('#paneMembers .member');
+    assert.deepEqual(await facesIn(page, '#paneMembers'), [uid]);
+
+    // La changer : choisie puis laissée, elle reste ; choisie et enregistrée, le numéro monte
+    await page.evaluate(() => openPromoProfile());
+    await page.waitForSelector('#ppPhoto:not(.hidden)');
+    assert.deepEqual([await plain(page, '#ppPick'), await page.isVisible('#ppDrop'), await facesIn(page, '#ppPhoto')], ['Changer de photo', true, [uid]]);
+    await page.setInputFiles('#ppFile', picture('autre.png', 300, 700, [200, 160, 40]));
+    await page.waitForSelector('#ppFrame img');
+    await page.tap('#ppFrameRow >> text=Annuler');
+    assert.deepEqual([await page.isVisible('#ppFrameRow'), await page.isVisible('#ppPhoto'), (await kept()).v], [false, true, d.v]);
+    await page.setInputFiles('#ppFile', picture('autre.png', 300, 700, [200, 160, 40]));
+    await page.waitForSelector('#ppFrame img');
+    await page.tap('#ppSave');
+    await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    const n = await kept();
+    assert.ok(n.v > d.v && n.b !== d.b && (await card()).ph === n.v && (await own()).ph === n.v);
+
+    // La retirer : tout de suite, partout ; la fiche et la présentation restent
+    await page.evaluate(() => { promoDo('pane', 'fil'); openPromoProfile(); });
+    await page.waitForSelector('#ppDrop:not(.hidden)');
+    await page.tap('#ppDrop');
+    await page.waitForSelector('.toast >> text=Photo retirée.');
+    assert.deepEqual([await kept(), 'ph' in await card(), (await own()).ph], [undefined, false, 0]);
+    assert.deepEqual([await plain(page, '#ppPick'), await page.isVisible('#ppDrop')], ['Ajouter une photo', false]);
+    await page.tap('#ppSave');
+    await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    assert.deepEqual([await facesIn(page, 'body'), 'ph' in await card()], [[], false], 'enregistrer la fiche ne la ramène pas');
+    assert.match(await plain(page, `[data-post="${mine}"] [data-face]`), /^PB$/, 'ses initiales, de nouveau');
+    assert.equal((await card()).bio, 'Mémoire de géographie. J\'écris tôt, avec un chat sur les notes.');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Ma photo : la croix ferme l\'invitation pour de bon, un envoi refusé garde le cadre, quitter la promo l\'efface', async () => {
+    const uid = 'u_photo2';
+    const { ctx, page, card, kept, mine } = await faceOpen(uid, { me: { bio: '' } });
+    await page.waitForSelector('#promoIntro:not(.hidden)');
+    await page.click('#promoIntro .tp-x');
+    assert.equal(await page.isVisible('#promoIntro'), false);
+    await page.goto(BASE);
+    await page.waitForSelector('#viewTabs:not(.hidden)');
+    await page.evaluate(() => setView('promo'));
+    await page.waitForSelector(`[data-post="${mine}"]`);
+    await page.waitForTimeout(300);
+    assert.equal(await page.isVisible('#promoIntro'), false, 'on ne le redemande pas');
+
+    // Au clavier : les flèches cadrent. L'envoi est refusé : la fiche s'enregistre, la photo attend dans son cadre
+    await page.evaluate(() => openPromoProfile());
+    await page.waitForSelector('#ppPhoto:not(.hidden)');
+    await page.setInputFiles('#ppFile', picture('chat.png', 900, 600));
+    await page.waitForSelector('#ppFrame img');
+    assert.equal(await page.evaluate(() => document.activeElement.id), 'ppFrame');
+    const left = () => page.$eval('#ppFrame img', i => parseFloat(i.style.left));
+    const was = await left();
+    await page.keyboard.press('ArrowLeft');
+    assert.ok(await left() > was, 'la flèche gauche montre ce qui est à gauche');
+    await page.fill('#ppBio', 'Première année de master.');
+    await page.evaluate(() => { window.__fbConfig.faces = false; });
+    await page.click('#ppSave');
+    await page.waitForSelector('.toast >> text=Fiche enregistrée, mais la photo n\'est pas partie');
+    assert.deepEqual([(await card()).bio, 'ph' in await card(), await kept(), await page.isVisible('#ppFrame')], ['Première année de master.', false, undefined, true]);
+    await page.evaluate(() => { window.__fbConfig.faces = true; });
+    await page.click('#ppSave');
+    await page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    assert.equal((await card()).ph, (await kept()).v);
+    page._errors = page._errors.filter(e => !/permission/i.test(e));
+
+    // Quitter la promo : la photo part avec la fiche
+    await page.evaluate(() => openPromoProfile());
+    await page.waitForSelector('#promoModal:not(.hidden)');
+    await page.click('#ppLeave');
+    await page.waitForSelector('.toast >> text=Vous avez quitté la promo');
+    const rest = await page.evaluate(u => Object.keys(window.__fbStore.all()).filter(k => k.includes(u) && !k.startsWith(`users/${u}/thesis/`)), uid);
+    assert.deepEqual(rest.filter(k => k !== `profiles/${uid}/meta/rate`), [], 'plus rien de moi, photo comprise');
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('La photo des autres : fil, réponses, membres et fiche, lue une seule fois ; jamais sans compte ; la modération peut la retirer', async () => {
+    const uid = 'u_photo3', b = await drawn(256, 256);
+    const people = {
+      'profiles/a1': p => ({ ...p, ph: PH }), 'portraits/a1': { v: PH, b, at: ts(5 * 864e5) },
+      // Ce que dit la base n'est pas toujours une photo : ni un dessin d'un autre type, ni un carré géant ne s'ouvrent
+      'profiles/b1': p => ({ ...p, ph: PH }), 'portraits/b1': { v: PH, b: Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" onload="window.__pwned=1"/>').toString('base64'), at: ts(5 * 864e5) },
+      'profiles/c1': p => ({ ...p, ph: PH }), 'portraits/c1': { v: PH, b: await drawn(1100, 1100), at: ts(5 * 864e5) },
+    };
+    const { ctx, page, ids } = await faceOpen(uid, { me: { bio: 'Me voici.' }, more: { ...people, [`admins/${uid}`]: { since: '2026-12-01' } } });
+    const asked = () => page.evaluate(() => window.__fbStore.reads.filter(p => p.startsWith('portraits/')));
+    await page.waitForFunction(id => { const i = document.querySelector(`[data-post="${id}"] [data-face="a1"] img`); return i && i.naturalWidth === 256; }, ids.P1);
+    assert.deepEqual(await facesIn(page, '#promoFeed'), ['a1']);
+    await page.click(bubble(ids.P1));
+    await page.waitForFunction(() => /Bravo, bien joué/.test(document.getElementById('tkReplies').textContent));
+    assert.deepEqual(await facesIn(page, '#talkModal'), ['a1']);
+    await page.evaluate(() => { closeModal('talkModal'); promoDo('pane', 'members'); });
+    await page.waitForSelector('#paneMembers .member');
+    assert.deepEqual(await facesIn(page, '#paneMembers'), ['a1']);
+    await page.evaluate(() => openFellow('a1'));
+    await page.waitForSelector('#fellowModal:not(.hidden) .fw-face img');
+    assert.deepEqual((await asked()).filter(p => p !== `portraits/${uid}`).sort(), ['portraits/a1', 'portraits/b1', 'portraits/c1'], 'chacune une fois, où qu\'on la montre');
+    assert.equal(await page.evaluate(() => window.__pwned), undefined);
+
+    // La modération la retire : la fiche reste, avec ses initiales
+    await page.click('#fellowModal >> text=Retirer sa photo');
+    await page.waitForSelector('.toast >> text=Photo retirée.');
+    assert.match(page._dialogs.at(-1), /Retirer la photo de ce membre/);
+    assert.deepEqual([await stored(page, 'portraits/a1'), 'ph' in await stored(page, 'profiles/a1'), (await stored(page, 'profiles/a1')).name], [undefined, false, 'Hypothèse Fragile']);
+    assert.deepEqual(await facesIn(page, 'body'), []);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
+
+    // Une fiche ouverte par son lien, sans compte : ses initiales, et la photo n'est pas même demandée
+    const { store } = feedStore();
+    store['profiles/a1'].ph = PH; store['portraits/a1'] = people['portraits/a1'];
+    const g = await newPage(browser, { store, config: FACES });
+    await g.page.goto(BASE + '?p=a1');
+    await g.page.waitForSelector('#guestProfile .fw-face');
+    await g.page.waitForTimeout(400);
+    assert.deepEqual([await g.page.locator('#guestProfile .fw-face img').count(), (await g.page.evaluate(() => window.__fbStore.reads)).filter(p => p.startsWith('portraits/'))], [0, []]);
+    assert.deepEqual(g.page._errors, []);
+    await g.ctx.close();
+  });
+
+  /* ------------------------------------------------------------ */
+  await test('Photo : rien ne se voit tant que ses règles manquent, et une ancienne version du site ne la fait pas perdre', async () => {
+    // Des règles d'avant la photo : la présentation seule, et ma fiche s'enregistre comme toujours
+    const old = await faceOpen('u_photo4', { config: { promo: true, social: true } });
+    await old.page.waitForSelector('#promoIntro:not(.hidden)');
+    assert.match(await plain(old.page, '#promoIntroT'), /^Deux lignes sur vous/);
+    await old.page.click('#promoIntro >> text=Me présenter');
+    await old.page.waitForSelector('#promoModal:not(.hidden)');
+    await old.page.waitForTimeout(400);
+    assert.deepEqual([await old.page.isVisible('#ppPhoto'), await old.page.isVisible('#ppFrameRow'), await old.page.isVisible('#ppBio')], [false, false, true]);
+    await old.page.fill('#ppBio', 'Mémoire de droit.');
+    await old.page.click('#ppSave');
+    await old.page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    assert.deepEqual([(await old.card()).bio, 'ph' in await old.card()], ['Mémoire de droit.', false]);
+    assert.deepEqual(old.page._errors, []);
+    await old.ctx.close();
+
+    // Ma fiche réécrite par un appareil resté sur l'ancienne version, sans le numéro : la photo revient d'elle-même
+    const b = await drawn(256, 256);
+    const back = await faceOpen('u_photo5', { me: { bio: 'Me voici.' }, priv: { ph: PH, bio: 'Me voici.' }, more: { 'portraits/u_photo5': { v: PH, b, at: ts(5 * 864e5) } } });
+    await back.page.waitForFunction(() => { const i = document.querySelector('#promoFace [data-face] img, #promoFace img'); return i && i.naturalWidth === 256; });
+    await back.page.evaluate(() => openPromoProfile());
+    await back.page.waitForSelector('#ppDrop:not(.hidden)');
+    await back.page.click('#ppSave');
+    await back.page.waitForSelector('#promoModal.hidden', { state: 'attached' });
+    assert.equal((await back.card()).ph, PH, 'le numéro est de nouveau sur la fiche');
+    assert.deepEqual(back.page._errors, []);
+    await back.ctx.close();
+
+    // Retirée par la modération pendant mon absence : ma copie s'aligne, je peux en mettre une autre
+    const cut = await faceOpen('u_photo6', { me: { bio: 'Me voici.' }, priv: { ph: PH, bio: 'Me voici.' } });
+    await cut.page.waitForFunction(k => window.__fbStore.get(k).ph === 0, 'users/u_photo6/social/main');
+    await cut.page.evaluate(() => openPromoProfile());
+    await cut.page.waitForSelector('#ppPhoto:not(.hidden)');
+    assert.deepEqual([await plain(cut.page, '#ppPick'), await cut.page.isVisible('#ppDrop'), 'ph' in await cut.card()], ['Ajouter une photo', false, false]);
+    assert.deepEqual(cut.page._errors, []);
+    await cut.ctx.close();
   });
 
   /* ------------------------------------------------------------ */
@@ -3866,7 +4133,7 @@ async function begin(page, type, way) {
     const open = await stored(page, key);
     assert.ok(/^\d{4}-S\d\d$/.test(open.week) && open.pct > 0 && open.weekPages > 0 && open.streak > 0, JSON.stringify(open));
     await page.evaluate(() => promoDo('pane', 'members'));
-    assert.match(await row(), /Plan B \(vous\) Thèse\s*$/);
+    assert.match(await row(), /Plan B \(vous\) Thèse · vient d'arriver\s*$/);
     assert.equal(parseInt(await crew(), 10), parseInt(before, 10) + 1, 'une personne de plus a écrit cette semaine');
     assert.deepEqual(page._errors, []);
     await ctx.close();

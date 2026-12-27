@@ -158,7 +158,8 @@ h1, h2, h3 { font-family: var(--serif); font-weight: 600; letter-spacing: -.005e
 .card-title { font-family: var(--serif); font-size: var(--f-lg); font-weight: 600; letter-spacing: -.005em; line-height: 1.25; }
 .card-sub { font-size: var(--f-sm); color: var(--ink-3); line-height: 1.4; }
 .card-head > .card-sub { white-space: nowrap; }
-.avatar { width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--teal-100); color: var(--teal-700); font-size: var(--f-xs); font-weight: 600; }
+.avatar { position: relative; width: 34px; height: 34px; flex: none; display: grid; place-items: center; border-radius: 50%; background: var(--teal-100); color: var(--teal-700); font-size: var(--f-xs); font-weight: 600; overflow: hidden; }
+.avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 
 /* ---------- Jauges : fond du même ton que le remplissage, en plus clair ---------- */
 .meter { position: relative; display: block; height: 6px; border-radius: 3px; background: var(--meter-track); overflow: hidden; }
@@ -1345,6 +1346,32 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .promo-compose textarea:focus, .tk-form textarea:focus { outline: 2px solid var(--teal-600); outline-offset: -1px; border-color: var(--teal-600); }
 .promo-compose textarea::placeholder, .tk-form textarea::placeholder { color: var(--ink-3); }
 #promoSend { grid-column: 3; align-self: end; }
+#promoFace { position: relative; }
+.face-add { position: absolute; right: -4px; bottom: -4px; display: grid; place-items: center; width: 20px; height: 20px; border: 2px solid var(--card); border-radius: 50%; background: var(--saf-400); color: var(--ink); }
+.face-add .ic { width: 12px; height: 12px; stroke-width: 2.6; }
+.promo-intro { grid-column: 1 / -1; display: flex; align-items: center; gap: 2px 14px; padding-top: 12px; border-top: 1px solid var(--line); font-size: var(--f-sm); line-height: 1.45; color: var(--ink-2); }
+.promo-intro > span { flex: 1; min-width: 0; }
+.promo-intro .link-btn { flex: none; }
+.promo-compose.open .promo-intro { display: none; }
+@media (max-width: 599px) {
+  .promo-intro { flex-wrap: wrap; padding-top: 10px; }
+  .promo-intro > span { flex: 1 1 calc(100% - 64px); }
+  .promo-intro .tp-x { align-self: flex-start; margin-top: -6px; }
+  .promo-intro .link-btn { order: 1; }
+}
+
+/* Ma fiche : la photo, et le cadre où la placer */
+.pp-photo { display: flex; align-items: center; gap: 16px; margin-bottom: 18px; }
+.pp-photo .post-avatar .avatar { width: 72px; height: 72px; font-size: 1.24rem; }
+.pp-acts { display: flex; align-items: center; gap: 6px 16px; flex-wrap: wrap; }
+.pp-photo .form-hint { margin-top: 6px; }
+.pp-crop { display: grid; justify-items: center; gap: 12px; margin-bottom: 20px; }
+.pp-frame { position: relative; width: 220px; height: 220px; border-radius: 50%; overflow: hidden; background: var(--paper); cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
+.pp-frame:active { cursor: grabbing; }
+.pp-frame:focus-visible { outline: 2px solid var(--teal-600); outline-offset: 3px; }
+.pp-frame img { position: absolute; max-width: none; pointer-events: none; -webkit-user-drag: none; }
+.pp-zoom { display: flex; align-items: center; gap: 12px; font-size: var(--f-sm); color: var(--ink-2); }
+.pp-zoom input { width: 170px; height: 44px; accent-color: var(--teal-700); }
 .feed-item { padding: 14px 0; border-top: 1px solid var(--line); }
 .feed .feed-item:first-child, .fw-notes .feed-item:first-child { border-top: none; padding-top: 4px; }
 .fd-head { font-size: var(--f-xs); color: var(--ink-3); }
@@ -1357,7 +1384,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 /* La fiche d'un membre */
 .fw-cover { height: 132px; margin: -26px -28px 0; background: var(--teal-800); }
 .fw-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.fw-face { position: relative; width: 72px; height: 72px; margin: -38px auto 10px; border: 4px solid var(--card); font-size: 1.24rem; }
+.fw-face { width: 96px; height: 96px; margin: -56px auto 10px; border: 4px solid var(--card); font-size: 1.5rem; }
 :is(#fellowModal, #whatsNewModal, #methodsModal) .modal-x { background: var(--card); color: var(--ink); border-radius: 50%; }
 .fw-post { display: block; width: 100%; border: none; border-top: 1px solid var(--line); background: none; text-align: left; }
 .fw-post > span { display: block; }
@@ -1375,6 +1402,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .fw-notes { margin-top: 16px; padding-top: 6px; border-top: 1px solid var(--line); text-align: left; }
 .fw-bio { max-width: 420px; margin: 10px auto 0; text-align: center; line-height: 1.45; color: var(--ink-2); overflow-wrap: anywhere; }
 .fw-posts .menu-label { margin: 8px 0 2px; }
+.modal .fw-name { padding-right: 0; }
 .fw-more { display: flex; justify-content: center; gap: 6px 18px; flex-wrap: wrap; margin-top: 14px; }
 .fw-more .link-btn { font-size: var(--f-xs); color: var(--ink-3); }
 
@@ -1489,6 +1517,7 @@ button.book:hover .book-fill { background: var(--saf-400); }
 .post-last:hover .post-all { text-decoration: underline; text-underline-offset: 3px; }
 .post-last.bare { display: block; }
 /* Personne n'a encore répondu : un champ qui attend, sous mon visage */
+.post-last.ask { align-items: center; }
 .post-last.ask .bubble { justify-self: stretch; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 19px; }
 .post-last.ask .bubble-t { color: var(--ink-3); }
 .post-last.ask .avatar .ic { width: 15px; height: 15px; }
@@ -1672,7 +1701,7 @@ button.cam-tile:hover .cam-im { box-shadow: 0 0 0 2px var(--cream-3); }
 
 .members { list-style: none; display: flex; flex-direction: column; margin: 0 -8px; }
 .member { display: flex; align-items: center; gap: 8px; padding: 2px 8px 2px 0; border-radius: var(--r); }
-.member-main { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 10px 8px; border: none; background: none; text-align: left; }
+.member-main { flex: 1; min-width: 0; display: flex; align-items: flex-start; gap: 12px; padding: 10px 8px; border: none; background: none; text-align: left; }
 .member-who { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .member-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .member-meta { font-size: var(--f-xs); color: var(--ink-3); }

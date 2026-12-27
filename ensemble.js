@@ -578,13 +578,14 @@ export function createEnsemble(ctx) {
   async function invite(id) {
     const p = await get(id).catch(() => null);
     if (!p || !p.room) return;
-    const text = inviteText(momentOf(p.room));
-    const url = link(id);
+    await send('Écrire ensemble', inviteText(momentOf(p.room)), link(id));
+  }
+  async function send(title, text, url) {
     if (navigator.share && matchMedia('(pointer: coarse)').matches) {
-      try { await navigator.share({ title: 'Écrire ensemble', text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
+      try { await navigator.share({ title, text, url }); return; } catch (e) { if (e && e.name === 'AbortError') return; }
     }
     try { await navigator.clipboard.writeText(`${text} ${url}`); ui.toast('Invitation copiée. Collez-la dans un message.', 'success'); }
-    catch { prompt('Le lien du salon, à copier :', url); }
+    catch { prompt('Le lien, à copier :', url); }
   }
 
   /* ---------- Qui est en ligne ---------- */
@@ -1081,7 +1082,7 @@ export function createEnsemble(ctx) {
     /** Un de mes rendez-vous, depuis le calendrier : j'y entre si c'est l'heure, sinon je vois qui y vient. */
     openRdv(id) { const r = social.state().rdv[id]; const at = r ? rdvNow(r, now()).state : ''; if (at && at !== 'far' && at !== 'past') enter(id); else ctx.talk.open(id); },
     crew(id) { const r = social.state().rdv[id]; if (r) crew(id, r); },
-    labelOf, feedHTML, quietText, finished, back, leave, beside, crew: crewFaces, invited, openInvite, pending: () => !!pending(),
+    send, labelOf, feedHTML, quietText, finished, back, leave, beside, crew: crewFaces, invited, openInvite, pending: () => !!pending(),
     /** La discussion d'un salon s'ouvre, change, se referme. */
     talkOpened() { if (!cams) loading = null; pulse(); }, talkClosed, talkChanged(p) { const k = listed(p.id); if (k && k !== p) Object.assign(k, p); salle.paint(); },
     /** Une publication supprimée depuis le fil : un salon, un rendez-vous n'est plus à annoncer. */
