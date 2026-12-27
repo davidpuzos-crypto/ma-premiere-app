@@ -7430,29 +7430,30 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     await ctx.close();
   });
 
-  await test('Éditeur : onglet fermé juste après la frappe, le tableau de bord a les pages dès qu\'on revient, au jour où on les a écrites', async () => {
-    const uid = 'u_edferme';
-    const YESTERDAY = addDays(TODAY, -1);
-    const { ctx, page } = await newPage(browser, { user: { uid, email: 'ferme@example.com' }, store: { [`users/${uid}/thesis/main`]: ED_PLAN() } });
-    const get = () => docOf(page, uid);
+  /** De quoi écrire, fermer mal, et revenir sur le tableau de bord sans ouvrir « Écrire ». */
+  async function edMortal(uid) {
+    const { ctx, page } = await newPage(browser, { user: { uid, email: `${uid}@example.com` }, store: { [`users/${uid}/thesis/main`]: ED_PLAN() } });
     await page.addInitScript(() => { for (const ev of ['pagehide', 'visibilitychange']) window.addEventListener(ev, e => { if (window.__killed) e.stopImmediatePropagation(); }, true); });
-    /** La page est tuée net (ni « pagehide », ni minuterie), puis on revient sur le tableau de bord, sans ouvrir « Écrire ». */
-    const back = async () => {
-      await page.evaluate(() => { window.__killed = true; for (let i = setTimeout(() => {}, 0); i > 0; i--) clearTimeout(i); });
-      await page.goto(BASE);
-      await page.waitForSelector('#tdPrimary');
-    };
-    const write = async (title, n) => {
+    const home = async () => { await page.goto(BASE); await page.waitForSelector('#tdPrimary'); };
+    /** La page est tuée net : ni « pagehide », ni minuterie. */
+    const back = async () => { await page.evaluate(() => { window.__killed = true; for (let i = setTimeout(() => {}, 0); i > 0; i--) clearTimeout(i); }); await home(); };
+    const open = async title => {
       await goWrite(page);
       if (await page.isVisible('#wr')) await edList(page);
       await edOpen(page, title);
       await edReady(page);
       await page.waitForTimeout(400);
-      await typeAtEnd(page, SENT.repeat(n));
-      await page.waitForTimeout(1300);                      // enregistré sur l'appareil ; le suivi, lui, attend douze secondes sans frappe
     };
-    await page.goto(BASE);
-    await page.waitForSelector('#tdPrimary');
+    /** Ce texte s'enregistre sur l'appareil ; le suivi, lui, attend douze secondes sans frappe. */
+    const write = async (title, n) => { await open(title); await typeAtEnd(page, SENT.repeat(n)); await page.waitForTimeout(1300); };
+    const hide = () => page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await home();
+    return { ctx, page, get: () => docOf(page, uid), home, back, open, write, hide };
+  }
+  await test('Éditeur : onglet fermé juste après la frappe, le tableau de bord a les pages dès qu\'on revient, au jour où on les a écrites', async () => {
+    const uid = 'u_edferme';
+    const YESTERDAY = addDays(TODAY, -1);
+    const { ctx, page, get, back, open, write, hide } = await edMortal(uid);
 
     // 1. Le tout premier texte de ce compte, fermé avant d'avoir été compté : ses pages sont au plan et à la journée, et le texte part pour le compte
     await write('Introduction', 20);
@@ -7485,7 +7486,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
 
     // 3. Au téléphone, l'application passe derrière et le système la ferme aussitôt : ce qui vient d'être compté est déjà parti
     await write('Introduction', 10);
-    await page.evaluate(() => { Object.defineProperty(document, 'hidden', { value: true, configurable: true }); document.dispatchEvent(new Event('visibilitychange')); });
+    await hide();
     await page.waitForTimeout(450);
     await back();
     await page.waitForTimeout(1600);
@@ -7494,15 +7495,71 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
     near(dayOf(d3), pagesIn(d3, 'c1'), 0.06, 'et le plan suit');
 
     // 4. Compté une seule fois : rouvrir le texte n'ajoute rien
-    await goWrite(page);
-    if (await page.isVisible('#wr')) await edList(page);
-    await edOpen(page, 'Introduction');
-    await edReady(page);
-    await page.waitForTimeout(400);
+    await open('Introduction');
     await flush(page);
     const d4 = await get();
     assert.deepEqual([d4.activity, pagesIn(d4, 'c1'), pagesIn(d4, 'c3')], [d3.activity, pagesIn(d3, 'c1'), pagesIn(d3, 'c3')]);
     assert.deepEqual(page._errors, []);
+    await ctx.close();
+  });
+
+  await test('Éditeur : page fermée au pire moment, la journée reçoit ses pages, une seule fois', async () => {
+    const uid = 'u_edinstant';
+    const YESTERDAY = addDays(TODAY, -1);
+    const { ctx, page, get, home, back, open, write, hide } = await edMortal(uid);
+    await page.addInitScript(() => {
+      if (!sessionStorage.getItem('__hier')) return;
+      sessionStorage.removeItem('__hier');
+      for (const k of Object.keys(localStorage)) if (k.startsWith('jdb_wr_rescue_')) localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), at: Date.now() - 864e5 }));
+    });
+    /** On tape, on ferme aussitôt, et la base de l'appareil répond trop tard : il ne reste que le filet. */
+    const slam = async (title, n, eve = false) => {
+      await open(title);
+      await page.evaluate(() => { IDBObjectStore.prototype.put = () => { throw new Error('trop tard'); }; });
+      await typeAtEnd(page, SENT.repeat(n));
+      await page.waitForTimeout(150);
+      if (eve) await page.evaluate(() => sessionStorage.setItem('__hier', '1'));
+      await home();
+    };
+
+    // 1. Une partie neuve, fermée 150 ms après la frappe : le total et la journée ont ses pages dès le tableau de bord
+    await slam('Introduction', 20);
+    await until(async () => dayOf(await get()) >= 0.8, 'la journée a les pages du filet');
+    const d1 = await get();
+    near(pagesIn(d1, 'c1'), dayOf(d1), 0.06, 'le plan aussi');
+
+    // 2. La même chose hier soir, dans une partie qui avait déjà douze pages : c'est la journée d'hier qui les reçoit
+    await slam('Méthodologie', 20, true);
+    await until(async () => ((await get()).activity[YESTERDAY] || 0) >= 0.8, 'la soirée d\'hier');
+    const d2 = await get();
+    near(pagesIn(d2, 'c3') - 12, d2.activity[YESTERDAY], 0.06, 'ajoutées aux douze pages');
+    near(dayOf(d2), dayOf(d1), 0.001, 'rien de plus aujourd\'hui');
+
+    // 3. La page passe derrière et meurt pendant qu'elle compte. D'abord juste après avoir noté sur l'appareil que c'est compté ; puis juste avant
+    let was = d2;
+    for (const when of ['après', 'avant']) {
+      await write('Introduction', 10);
+      await page.evaluate(([when, a]) => {
+        const { put } = IDBObjectStore.prototype;
+        const { setItem } = Storage.prototype;
+        const die = () => { Storage.prototype.setItem = () => {}; IDBObjectStore.prototype.put = () => { throw new Error('page tuée'); }; };
+        if (when === 'après') IDBObjectStore.prototype.put = function (v) { const r = put.apply(this, arguments); if (v.base && v.base.a > a) die(); return r; };
+        else Storage.prototype.setItem = function (k, v) { setItem.call(this, k, v); if (k.startsWith('jdb_wr_due_') && v !== '1') die(); };
+      }, [when, (await edRec(page, uid, 'c1')).base.a + 0.1]);
+      await hide();
+      await page.waitForTimeout(400);
+      await back();
+      await page.waitForTimeout(1600);
+      const now = await get();
+      assert.ok(dayOf(now) - dayOf(was) >= 0.3, `tuée juste ${when} : +${dayOf(now) - dayOf(was)} p. à la journée`);
+      near(dayOf(now), pagesIn(now, 'c1'), 0.06, `tuée juste ${when} : la journée et le plan`);
+      was = now;
+    }
+    await open('Introduction');
+    await flush(page);
+    const last = await get();
+    assert.deepEqual([last.activity, pagesIn(last, 'c1')], [was.activity, pagesIn(was, 'c1')], 'rouvrir le texte n\'ajoute rien');
+    assert.deepEqual(page._errors.filter(e => !/page tuée/.test(e)), [], 'rien d\'autre que ce qu\'on a provoqué');
     await ctx.close();
   });
 
