@@ -232,6 +232,7 @@ export function cleanMine(d) {
     cg: typeof o.cg === 'string' ? cleanLine(o.cg, 30) : '',
     cam: typeof o.cam === 'string' ? cleanLine(o.cam, 30) : '',   // mon accord pour la caméra des salons
     bio: cleanLine(o.bio, LIMITS.bio),
+    ph: Number.isSafeInteger(o.ph) && o.ph > 0 ? o.ph : 0,       // le numéro de ma photo, s'il y en a une (portraits.js)
     following, muted, rdv,
     online: o.online === true,       // je me montre quand je suis là, et je vois les autres
     quiet: o.quiet === true,         // mon avancement est pour moi (gardé ici aussi : un ancien onglet ne l'efface pas)

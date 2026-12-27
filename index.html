@@ -599,6 +599,9 @@
               </div>
               <button type="button" class="btn btn-dark" id="promoSend" onclick="postToPromo()">Publier</button>
             </div>
+            <p class="promo-intro hidden" id="promoIntro"><span id="promoIntroT"></span>
+              <button type="button" class="link-btn" onclick="openPromoProfile()">Me présenter</button>
+              <button type="button" class="tp-x" aria-label="Ne plus le proposer" title="Ne plus le proposer" onclick="promoDo('noIntro')"><svg class="ic ic-sm" aria-hidden="true"><use href="#i-x"/></svg></button></p>
             <button type="button" class="feed-new hidden" id="promoNew" onclick="promoDo('refresh')">Nouvelles publications&nbsp;: afficher</button>
             <div class="feed" id="promoFeed"></div>
             <button type="button" class="btn btn-neutral btn-block hidden" id="promoMore" onclick="promoDo('more')">Afficher la suite</button>
@@ -1136,6 +1139,21 @@
   <div class="modal modal-wide">
     <h2 id="ppTitle">Ma fiche dans la promo</h2>
     <p class="modal-sub" id="ppSub">Vous y êtes sous un pseudonyme. Personne n'y voit votre nom, votre adresse, votre sujet ni votre plan.</p>
+    <div class="pp-photo hidden" id="ppPhoto">
+      <button type="button" class="post-avatar" id="ppFace" onclick="promoDo('choosePhoto')" tabindex="-1" aria-hidden="true"></button>
+      <div>
+        <p class="pp-acts"><button type="button" class="btn btn-neutral btn-sm" id="ppPick" onclick="promoDo('choosePhoto')">Ajouter une photo</button>
+          <button type="button" class="link-btn hidden" id="ppDrop" onclick="promoDo('dropPhoto')">Retirer</button></p>
+        <p class="form-hint">Facultatif&nbsp;: vous, un dessin, votre chat. Vue des membres connectés seulement.</p>
+      </div>
+      <input type="file" id="ppFile" accept="image/jpeg,image/png,image/gif,image/webp" class="hidden" tabindex="-1" aria-hidden="true" />
+    </div>
+    <div class="pp-crop hidden" id="ppFrameRow">
+      <div class="pp-frame" id="ppFrame" tabindex="0" role="group" aria-label="Votre photo&nbsp;: glissez-la pour la cadrer, ou servez-vous des flèches"></div>
+      <label class="pp-zoom" for="ppZoom">Agrandir <input type="range" id="ppZoom" min="1" max="4" step="0.01" value="1" /></label>
+      <p class="pp-acts"><button type="button" class="link-btn" onclick="promoDo('choosePhoto')">Une autre</button>
+        <button type="button" class="link-btn" onclick="promoDo('unpickPhoto')">Annuler</button></p>
+    </div>
     <div class="form-group">
       <label class="form-label" for="ppName">Pseudonyme</label>
       <div class="input-row">
@@ -1153,6 +1171,10 @@
     </div>
     <details class="pm-adv" id="ppMore">
     <summary>Me présenter <span class="opt">(facultatif)</span></summary>
+    <div class="form-group hidden" id="ppBioGroup">
+      <label class="form-label" for="ppBio">Présentation <span class="opt">(visible des membres)</span></label>
+      <textarea id="ppBio" class="form-control" rows="3" maxlength="160" placeholder="ex. J'écris le soir, après le travail. Vos astuces pour tenir le rythme m'intéressent."></textarea>
+    </div>
     <div class="form-grid">
       <div class="form-group">
         <label class="form-label" for="ppField" id="ppFieldLbl">Discipline</label>
@@ -1170,10 +1192,6 @@
           <option value="6">6e année et plus (respect)</option>
         </select>
       </div>
-    </div>
-    <div class="form-group hidden" id="ppBioGroup">
-      <label class="form-label" for="ppBio">Présentation <span class="opt">(visible des membres)</span></label>
-      <textarea id="ppBio" class="form-control" rows="2" maxlength="160" placeholder="ex. J'écris le soir, après le travail. Vos astuces pour tenir le rythme m'intéressent."></textarea>
     </div>
     <p class="form-hint hidden" id="ppKindRow">Votre salle&nbsp;: <b id="ppKind"></b>. Elle suit le type d'écrit choisi dans «&nbsp;Réglages&nbsp;».</p>
     </details>
@@ -1213,7 +1231,7 @@
     <p class="modal-sub">La promo est un lieu d'entraide entre personnes qui écrivent. Pour qu'elle le reste&nbsp;:</p>
     <ol class="charter">
       <li><b>On s'encourage.</b> Pas d'insulte, de moquerie ni de harcèlement. On discute d'un texte ou d'une méthode, jamais d'une personne.</li>
-      <li><b>On reste sous pseudonyme.</b> Pas de nom, d'adresse, de numéro ni d'information qui permette d'identifier quelqu'un, vous compris.</li>
+      <li><b>On reste sous pseudonyme.</b> Pas de nom, d'adresse, de numéro ni d'information qui permette d'identifier quelqu'un. Une photo de vous est possible si vous le voulez&nbsp;; jamais celle de quelqu'un d'autre.</li>
       <li><b>On ne vend rien.</b> Pas de publicité, de démarchage ni de rédaction contre paiement.</li>
       <li><b>On respecte la loi.</b> Pas de contenu illégal, haineux, violent ou sexuel. Pas de texte recopié sans en avoir le droit.</li>
       <li><b>On ne montre que son travail.</b> Dans un salon, la caméra est facultative et réservée aux personnes de 18&nbsp;ans ou plus. On ne filme pas les autres, et on n'enregistre ni ne capture leur image.</li>
@@ -1419,7 +1437,7 @@
       <div id="pvZotero"><dt>Zotero (facultatif)</dt>
         <dd>Si vous reliez Zotero, vous créez vous-même sur zotero.org une clé qui permet seulement de lire votre bibliothèque&nbsp;: le Journal ne peut rien y changer. Cette clé est gardée sur cet appareil et, si vos textes sont gardés dans votre compte, dans votre compte aussi, pour vos autres appareils. Votre navigateur télécharge votre bibliothèque directement depuis api.zotero.org (Zotero, édité par la Corporation for Digital Scholarship, aux <span class="nw">États-Unis</span>), qui reçoit donc la clé et votre adresse IP. La copie de la bibliothèque reste sur cet appareil et la recherche s'y fait&nbsp;: ce que vous tapez pour chercher n'est envoyé à personne. Les références que vous citez sont copiées dans votre texte, avec de quoi les afficher et les exporter sans Zotero&nbsp;; elles le suivent dans vos exports et vos sauvegardes. Un document Word que vous importez garde aussi ses citations Zotero ou Mendeley, et les fiches citées. «&nbsp;Oublier Zotero&nbsp;» efface la clé, ici et dans votre compte, et la copie de la bibliothèque. Pour couper tout à fait le lien, sur tous vos appareils, <a href="https://www.zotero.org/settings/keys" target="_blank" rel="noopener noreferrer">supprimez aussi la clé sur zotero.org</a>. Supprimer votre compte efface la clé, et la copie de la bibliothèque sur cet appareil. Zotero est une marque de la Corporation for Digital Scholarship&nbsp;; le Journal n'y est pas affilié.</dd></div>
       <div><dt>La promo</dt>
-        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre domaine et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Dans un salon, ils voient aussi l'objectif que vous vous donnez, si vous en donnez un, et, si vous montrez votre avancement, le temps et les pages de la séance&nbsp;: cela s'efface quand vous quittez le salon, ou, quelques heures plus tard, à votre visite suivante. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
+        <dd>Elle est facultative, sous pseudonyme et réservée aux personnes de 15 ans ou plus. Si vous la rejoignez, les autres membres voient votre pseudonyme, votre type d'écrit, votre présentation, votre domaine et votre année si vous les indiquez, et ce que vous y laissez&nbsp;: publications, réponses, réactions, encouragements, abonnements. Si vous choisissez de montrer votre avancement, ils voient aussi votre pourcentage (celui du projet de votre choix si vous en avez plusieurs), vos pages de la semaine, vos jours de suite et votre calendrier de régularité. Si vous entrez dans un salon d'écriture, ou si vous vous inscrivez à un rendez-vous, ils voient que vous y êtes. Dans un salon, ils voient aussi l'objectif que vous vous donnez, si vous en donnez un, et, si vous montrez votre avancement, le temps et les pages de la séance&nbsp;: cela s'efface quand vous quittez le salon, ou, quelques heures plus tard, à votre visite suivante. Ils ne vous voient «&nbsp;en ligne&nbsp;» que si vous l'avez demandé, et cela s'arrête au même endroit. Jamais votre nom, votre adresse, votre titre, votre plan, vos textes ni vos notes privées. Votre fiche se consulte par son lien, même sans compte. Une photo est facultative&nbsp;: elle est recadrée et réduite sur votre appareil, sans le lieu ni la date que son fichier contenait, puis gardée dans notre base. Seules les personnes connectées la voient, et elle s'efface dès que vous la retirez, que vous quittez la promo ou que vous supprimez votre compte. Un signalement est lu par la personne qui gère le Journal, avec l'identifiant de votre compte. Vous pouvez supprimer chaque publication&nbsp;; quitter la promo supprime la fiche et tout ce que vous y avez laissé. Votre compte garde aussi, pour vous seul·e, les membres que vous avez masqués, vos rendez-vous d'écriture et les discussions où vous avez répondu, pour vous en montrer la suite.</dd></div>
       <div><dt>La caméra (facultative)</dt>
         <dd>Si vous allumez votre caméra dans un salon, votre image va directement de votre appareil à ceux des personnes présentes, sans passer par le Journal, et rien n'est enregistré. Pour établir la liaison, votre adresse IP est transmise à ces personnes, ainsi qu'à Cloudflare et à Google, qui aident les appareils à se trouver. Elle passe quelques instants par notre base, puis en est effacée (si la page s'est fermée d'un coup, à votre prochaine visite). Le micro n'est jamais utilisé.</dd></div>
       <div><dt>Sur votre appareil</dt>
