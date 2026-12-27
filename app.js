@@ -108,7 +108,7 @@ import { parseLink, loneLink, gdocKey, dispositionName, shortHash } from './link
 import { buildOutline, countWords } from './outline.js';
 import { alreadyThere, comparePrints, joinPrints, keepCut, likeness, partIds, pickPrints, printsId, printWords, tally, wordsBack } from './prints.js';
 import { carry, COMMON, leadOf, pairUp, partsOf, rebuild, recall, tellApart } from './parties.js';
-import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
+import { LIVE, createWatch, setTracked, feed as liveFeed, failed as liveFailed, markSynced, accountSynced, markTried, needsSync, noteSyncCost, arm as liveArm, touch as liveTouch, isDue, isLive, sessionStats, pendingPages, pendingDate, seenOf, closeIfOver, timeAdd, timeFit, wordsToGoal } from './live.js';
 import {
   typo, footnoteOfDay, otherFootnote, noteKey, captionFor, gradeFor, nextGrade, todayLine, reachedLine, firstLine,
   milestoneLine, streakLine, ghostLines, prognosisLine, isoWeek, bingoGrid, bingoScore, bingoTitle,
@@ -8501,7 +8501,7 @@ function liveReset() {
 
 const liveDocs = () => (writerOn() ? [] : Object.entries(state.docFiles).filter(([, f]) => f.gdoc));
 
-/* Le dernier changement vu de chaque document (signature du texte et heure, jamais le texte) reste sur l'appareil :
+/* Le dernier changement vu de chaque document (signature du texte, heure et nombre de mots, jamais le texte) reste sur l'appareil :
    si le Journal est refermé avant la relecture complète, on saura quand même de quel jour datent ces pages. */
 const liveSeenKey = () => `jdb_live_${scope()}`;
 function liveSeenAll() {
@@ -8512,12 +8512,12 @@ function liveSeenAll() {
 }
 function liveSeenGet(key) {
   const v = liveSeenAll()[key];
-  return v && typeof v.sig === 'string' && Number.isFinite(v.at) ? { sig: v.sig, at: v.at } : null;
+  return v && typeof v.sig === 'string' && Number.isFinite(v.at) ? v : null;
 }
-function liveSeenSet(key, sig, at) {
+function liveSeenSet(key, w) {
   try {
     const all = liveSeenAll();
-    all[key] = { sig, at };
+    all[key] = seenOf(w);
     for (const k of Object.keys(all)) if (!state.docFiles[k]) delete all[k];
     localStorage.setItem(liveSeenKey(), JSON.stringify(all));
   } catch { /* stockage indisponible : on fera sans */ }
@@ -8567,7 +8567,7 @@ function liveNote(key, w, r) {
   let save = false;
   if (r.closed) { save = liveCommitTime(w, r.closed); w.saved = 0; }
   if (r.changed) {
-    liveSeenSet(key, w.sig, w.changedAt);
+    if (w.session) liveSeenSet(key, w);        // (trouvé après une nuit : on ne sait pas de quand cela date, la veille reste ce qu'on a vu)
     // Toutes les cinq minutes d'écriture, le temps passé est enregistré (une fermeture brutale n'en perd pas plus)
     const st = sessionStats(w, Date.now());
     if (st && st.seconds - (w.saved || 0) >= 300) { w.saved = st.seconds; save = liveCommitTime(w, st) || save; }
@@ -8700,7 +8700,7 @@ async function liveTick(force = false) {
       const g = await syncRemoteDocs({
         manual: false, only: key, sigs: { [key]: sig },
         quiet: !!w.session,                                 // pendant une séance, le bandeau raconte déjà tout
-        day: w.changedAt ? dayKey(new Date(w.changedAt)) : null,
+        day: pendingDate(w) ? dayKey(new Date(pendingDate(w))) : null,
       });
       if (!mine()) return;
       const after = state.docFiles[key];

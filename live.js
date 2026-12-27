@@ -48,6 +48,8 @@ export const LIVE = {
 const ZERO = () => ({ written: 0, reworked: 0, cut: 0 });
 const pick = d => ({ written: d.written, reworked: d.reworked, cut: d.cut });
 const dayNum = at => { const d = new Date(at); return d.getFullYear() * 10000 + (d.getMonth() + 1) * 100 + d.getDate(); };
+/** Les mots qui attendent la prochaine relecture complète. */
+const waiting = w => w.pending.written + w.pending.reworked + w.pending.cut;
 
 /**
  * Ce que le texte est devenu entre deux lectures. Du texte coupé plus tôt dans la journée et remis en place
@@ -156,16 +158,21 @@ export function textPrints(text) {
  *   syncedSig  signature du texte à la dernière relecture complète, connue du compte : si elle diffère,
  *              le document a changé pendant que le Journal était fermé, et il faut le relire en entier
  *   wpp        mots par page du document (pour convertir en pages)
- *   seen       { sig, at } : le dernier changement que cet appareil a vu avant de fermer le Journal. Si le texte
- *              est toujours celui-là, on sait de quand il date (et donc à quel jour vont ses pages).
+ *   seen       le dernier changement que cet appareil a vu avant de fermer le Journal (voir seenOf). Si le texte
+ *              est toujours celui-là, on sait de quand il date (et donc à quel jour vont ses pages). S'il a changé
+ *              depuis de moins de mots qu'il n'en attendait alors, le plus gros est encore de ce moment-là.
  */
 export function createWatch({ at, text, sig, syncedSig = null, wpp = 300, seen = null, tracked = null }) {
   const cur = textPrints(text);
   const same = !!syncedSig && syncedSig === sig;
+  const words = printWords(cur);
+  const mine = seen && seen.at > 0 && seen.at <= at && (seen.sig === sig || (seen.of === syncedSig && seen.n > Math.abs(words - seen.words)));
   const w = {
-    cur, sig, words: printWords(cur), wpp: wpp > 0 ? wpp : 300,
+    cur, sig, words, wpp: wpp > 0 ? wpp : 300,
     lastPollAt: at, fails: 0, armedUntil: 0, cost: 0, freshAt: at,
-    changedAt: seen && seen.sig === sig && seen.at > 0 && seen.at <= at ? seen.at : 0,   // dernier changement vu de ce texte
+    changedAt: mine ? seen.at : 0,   // dernier changement vu de ce texte
+    // Ce qui attendait quand un autre jour a commencé : { at (dernier changement vu la veille), n (mots) } ; due : quand relire le document pour cela
+    eve: null, due: 0,
     // Le texte de la dernière relecture complète (inconnu tant qu'elle n'a pas eu lieu sur cet appareil)
     synced: same ? cur : null, syncedSig: same ? sig : syncedSig, syncedAt: 0,
     triedSig: null, triedAt: 0, syncGap: 0,
@@ -179,6 +186,16 @@ export function createWatch({ at, text, sig, syncedSig = null, wpp = 300, seen =
   };
   setTracked(w, tracked);
   return w;
+}
+
+/** Ce que l'appareil garde du dernier changement vu, pour le jour où le Journal sera rouvert : jamais le texte. */
+export function seenOf(w) {
+  return { sig: w.sig, at: w.changedAt, n: waiting(w), words: w.words, of: w.syncedSig };
+}
+
+/** De quand date ce qui attend d'être porté au journal : du dernier changement vu, ou de la veille si elle en a vu la plus grande part. */
+export function pendingDate(w) {
+  return w.eve && w.eve.n * 2 >= waiting(w) ? w.eve.at : w.changedAt;
 }
 
 /** La séance est-elle en cours (un changement vu il y a moins de vingt minutes) ? */
@@ -205,6 +222,20 @@ export function feed(w, { at, text, sig, ms = 0 }) {
   const closed = closeIfOver(w, at);
   if (sig === w.sig) { w.lastPollAt = at; return { changed: false, closed }; }
   const cur = scopeReading(w, textPrints(text));
+  // Un autre jour a commencé, et des mots attendaient encore : le document se relit sans attendre, pour les porter à la veille
+  const night = dayNum(w.lastPollAt) !== dayNum(at) && at - w.lastPollAt > LIVE.END;
+  const left = w.changedAt && dayNum(w.changedAt) !== dayNum(at) ? waiting(w) : 0;
+  if (left) w.eve = { at: w.changedAt, n: left };
+  if (left || night) w.due = night ? at + LIVE.SETTLE : at;
+  if (night) {
+    // L'ordinateur a passé la nuit refermé : rien ne dit qu'on écrive à cet instant, aucune séance ne commence. Et un autre
+    // appareil a peut-être déjà compté ces mots : on laisse au compte le temps d'arriver
+    Object.assign(w, {
+      pending: w.synced ? pick(measure(w, w.synced, cur, at, false)) : ZERO(),
+      changedAt: at, cur, sig, words: printWords(cur), lastPollAt: at,
+    });
+    return { changed: true, closed };
+  }
   if (!w.session) {
     // La séance commence au plus tôt à la lecture précédente (là, rien n'avait encore bougé)
     w.session = { startedAt: Math.max(w.lastPollAt, at - LIVE.LEAD), base: w.cur, done: ZERO(), total: ZERO(), spans: [], lastChangeAt: 0, changes: 0 };
@@ -244,6 +275,8 @@ export function markSynced(w, sig, at, exact = null) {
   if (w.synced !== w.cur) w.scoped = false;      // à confirmer pour ce texte (setTracked)
   w.synced = w.cur;
   w.pending = ZERO();
+  w.eve = null;
+  w.due = 0;
 }
 
 /**
@@ -263,6 +296,8 @@ export function accountSynced(w, sig, at) {
   if (w.synced !== w.cur) w.scoped = false;
   w.synced = w.cur;
   w.pending = ZERO();
+  w.eve = null;
+  w.due = 0;
 }
 
 /** Une relecture complète vient d'être tentée pour le texte actuel (réussie ou non). */
@@ -287,6 +322,7 @@ export function needsSync(w, at, { visible = true } = {}) {
   if (w.sig === w.syncedSig) return false;
   // Déjà tenté pour ce texte (lecture en échec, plan à vérifier, synchro annulée) : on n'insiste pas avant trois minutes
   if (w.triedSig === w.sig && at - w.triedAt < LIVE.REST) return false;
+  if (w.triedAt < w.due) return at >= w.due;               // un autre jour a commencé (voir feed)
   const s = w.session;
   if (!s) return true;                                     // changé pendant que le Journal était fermé
   const tried = Math.max(w.syncedAt, w.triedAt);

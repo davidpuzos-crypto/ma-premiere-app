@@ -1717,9 +1717,9 @@ async function begin(page, type, way) {
     await page.evaluate(() => window.closeModal('docxModal'));
     const seen = await page.evaluate(u => JSON.parse(localStorage.getItem('jdb_live_' + u) || '{}'), uid);
     assert.deepEqual(Object.keys(seen), [KEY]);
-    assert.deepEqual(Object.keys(seen[KEY]).sort(), ['at', 'sig'], 'sur l\'appareil : une signature et une heure, jamais le texte');
+    assert.deepEqual(Object.keys(seen[KEY]).sort(), ['at', 'n', 'of', 'sig', 'words'], 'sur l\'appareil : des signatures, une heure et des nombres de mots, jamais le texte');
 
-    // Écrit à 23 h 58, ordinateur refermé aussitôt, rouvert le lendemain matin : les pages vont au jour où on les a écrites
+    // Écrit à 23 h 58, ordinateur refermé sur les derniers mots, rouvert le lendemain matin : les pages vont au jour où on les a écrites
     await jump(new Date('2026-12-15T23:57:50+01:00').getTime() - await page.evaluate(() => Date.now()));
     await page.waitForTimeout(600);
     await start();
@@ -1728,8 +1728,13 @@ async function begin(page, type, way) {
     await jump(10000);
     await until(async () => { const x = await live(); return x && x.state === 'En direct'; }, 'séance du soir');
     assert.match((await live()).num, /^\+300 mots depuis 23 h 5\d$/);
-    const docxBefore = hits.docx;
+    const docxBefore = hits.docx, txtBefore = hits.txt;
+    remote.text += '\nEt ces quelques mots, que le Journal n\'a pas eu le temps de voir.';
     await jump(8 * 3600000 + 2 * 60000);
+    await until(async () => hits.txt > txtBefore, 'première lecture du lendemain');
+    await page.waitForTimeout(300);
+    assert.equal(await live(), null, 'rien n\'a été écrit ce matin');
+    await jump(61000);
     await until(async () => hits.docx === docxBefore + 1, 'relecture du lendemain');
     await until(async () => (await toasts(page)).some(t => /relu/.test(t)), 'message du lendemain');
     assert.ok((await toasts(page)).some(t => /^Ma thèse relu : \+0,8 p\. hier, jour où vous l'avez écrit · Conclusion générale/.test(clean(t))), JSON.stringify(await toasts(page)));
