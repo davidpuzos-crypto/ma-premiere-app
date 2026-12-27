@@ -81,7 +81,7 @@ import * as FS from "https://www.gstatic.com/firebasejs/10.8.1/firebase-firestor
 import {
   dayKey, todayKey, isDayKey, parseDay, addDays, diffDays, weekday, mondayOf, frDate,
   nthWritingDay, pagesOn, hasNotes, streak,
-  forecast, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, titleScore, clamp, distribute,
+  forecast, lately, NEAR_END, END_MARGIN, percent, weeklyPages, bestWeek, spanWords, schedule, writeOrder, normalizeTitle, normalizeFull, isSidePart, sideSections, afterSources, titleScore, clamp, distribute,
   parsePlanText, PAUSE_KINDS, ENTRY_KINDS, JOKERS_PER_WEEK, pauseOn, pausedDays, jokerOn, jokersInWeek, entryKind, kindTag, isPauseKind,
   isActiveDay, writtenOn, writingSeconds, ACTIVE_SECONDS, dayExpected, plusDays, rescue, elsewhereOn, reworkedOn, cutOn, workedOn, sayDate, sessionOn, nextSession, cleanSessions, cleanDates, cleanDays, cleanSent, worksOn, SESSION_MIN, SESSION_MAX,
 } from './core.js';
@@ -377,7 +377,7 @@ const docFile = f => ({
   mtime: Number.isFinite(f.mtime) ? f.mtime : null,
   size: Number.isFinite(f.size) ? f.size : null,
   // Quand son logiciel l'a enregistré : mtime, lui, est la date du téléchargement pour un fichier venu d'un mail
-  saved: Number.isFinite(f.saved) ? f.saved : null,
+  ...(Number.isFinite(f.saved) ? { saved: f.saved } : {}),        // absent si le fichier ne le dit pas : « null » serait un changement à envoyer au groupe
   // Depuis la 4.1 : pages lues dans le document (pv = 2). src = d'où vient la pagination,
   // pages = longueur du document, k = correction donnée par l'utilisateur (« il fait N pages »).
   pv: f.pv === 2 ? 2 : null,
@@ -2051,6 +2051,13 @@ function myLeaf(leaves) {
 /** Ce qui est à mon nom dans ce groupe (groupes.js), ou null. */
 const myShare = () => (state.group ? Groupe.myShare(state, todayKey(), Groupe.endOf(state, todayKey())) : null);
 
+/** Corriger une journée ne change pas la partie que l'on écrit : celle que visait « +1 page » le reste. */
+function keepAim() {
+  const at = currentLeaf();
+  if (!at) return;
+  lsSet(curKey(), at.id);
+  lsSet(curKey() + '_at', `${todayKey()}T${nowHHMM()}`);
+}
 function setCurrentLeaf(id) {
   lsSet(curKey() + '_at', `${todayKey()}T${nowHHMM()}`);
   if (lsGet(curKey()) === id) { renderPrimary(); return; }
@@ -3212,7 +3219,7 @@ function noteReading() {
 /** Clic sur la légende du bouton : détailler la saisie, ou gérer les fichiers liés. */
 function captionAction() {
   if (!requireReady()) return;
-  if (_pendingReview) openPendingReview();
+  if (_pendingReview && (_pendingReview.known || hasAutoDocs())) openPendingReview();
   else if (writerOn()) openLogModal();
   else if (hasAutoDocs()) openDocxModal();
   else openLogModal();
@@ -4587,6 +4594,7 @@ function pagesAnswer(i) {
   _answers = [];
   closeModal('whenModal');
   if (!a || !a.fn) return;
+  keepAim();
   const say = a.fn();
   saveNow();
   render();
@@ -4698,6 +4706,7 @@ function fixDay(day, value, leafId) {
   const was = Math.max(0, writtenOn(state, day));
   const diff = Math.round((value - was) * 100) / 100;      // la journée est tenue au centième : au dixième, « 2,02 » corrigé à 0 laisserait 0,02 page, et un jour de plus à la série
   if (!tenth(diff)) return;
+  keepAim();
   const snap = snapshotState();
   for (const e of state.syncLog) if (e.d === day) e.o = 0;      // « comptées aujourd'hui. C'était hier » : elle vient de répondre
   const leaf = leafId ? fixLeaves(day).find(l => l.id === leafId) : null;
@@ -5661,6 +5670,7 @@ function giveDoc() {
 
 function openDocxModal() {
   if (!requireReady()) return;
+  if (_pendingReview && !_pendingReview.known) { openPendingReview(); return; }       // celui qu'on vient de lire attend toujours
   _dx = null;
   showDocxStep(1);
   setDocxError('');
@@ -5737,8 +5747,16 @@ async function handleDocxFile(file, handle = null) {
   setDocxBusy(true);
   const rank = _fileCount > 1 ? `${_fileCount - _fileQueue.length} sur ${_fileCount} : lecture` : 'Lecture';
   const busy = toast(`${rank} de ${trunc(file.name, 40)}…`, '', { key: 'docx', duration: 300000 });
+  // Refermée pendant la lecture, la fenêtre ne se rouvre pas d'elle-même : l'aperçu attend qu'on le demande
+  const modal = document.getElementById('docxModal');
+  let left = false;
+  const leave = () => { left = true; };
+  if (!modal.classList.contains('hidden')) modal.addEventListener('modal-close', leave, { once: true });
   try {
-    routeDocument(await readDocument(file, readOptions(file.name, busy)), file, handle);
+    const res = await readDocument(file, readOptions(file.name, busy));
+    modal.removeEventListener('modal-close', leave);
+    busy.remove();
+    routeDocument(res, file, handle, left ? { later: true } : undefined);
   } catch (e) {
     if (e && e.code === 'gdoc-shortcut' && e.link) {
       // Raccourci de Google Drive pour ordinateur : on lie le document qu'il désigne
@@ -5893,7 +5911,8 @@ async function routeDocument(res, file, handle, extra) {
     showDocxFailure(`Aucun titre détecté dans « ${file.name} » (${fmtInt(res.totalWords)} mots). ${how}`);
     return;
   }
-  if (!m.clean) openDocxPreview(m);
+  if (!m.clean && extra && extra.later) holdDocxPreview(m);
+  else if (!m.clean) openDocxPreview(m);
   else if (await applyDocx(m, true) === 'same') {
     toast(m.was ? `« ${trunc(m.name, 30)} » est suivi maintenant, à la place de « ${trunc(m.was, 30)} ». Rien de nouveau dans ce document.` : 'Déjà à jour : rien de nouveau dans ce document.', 'success', { key: 'docx' });
   }
@@ -5910,9 +5929,17 @@ function openDocxPreview(m) {
   openModal('docxModal');
 }
 
+/** Lu pendant que la personne faisait autre chose : on le dit, et l'aperçu s'ouvre quand elle le veut. */
+function holdDocxPreview(m) {
+  _pendingReview = m;
+  renderPrimary();
+  toast(`« ${trunc(m.name, 34)} » est lu : ${fmtInt(Math.max(1, m.res.totalPages))} ${pageWord(m.res.totalPages)}.`, 'success', { key: 'docx', hold: true, duration: 20000, action: { label: 'Voir le plan', fn: openPendingReview } });
+}
+
 /** L'aperçu qu'une relecture a mis de côté : il se refait d'après le plan d'aujourd'hui, qui a pu changer depuis. */
 function openPendingReview() {
   const old = _pendingReview;
+  if (!old) return;
   _pendingReview = null;
   const m = buildDocxModel(old.res, { name: old.name, lastModified: old.mtime, size: old.size }, old.handle, { key: old.key, gdoc: old.gdoc, url: old.url, sig: old.sig, day: old.day, review: old.review, from: state.group ? old.from : undefined });
   if (m.idle) { docxIdle(m); return; }
@@ -5992,7 +6019,7 @@ function defaultInclude(m, r, c) {
   // Décochée, ou suivie, puis renommée ou changée de chapitre : c'est toujours elle
   const was = m.past && m.past.get(n);
   if (was && was.o.why === 'user') return false;
-  if ((c && !m.scope) || !isSidePart(n.title)) return true;             // on ne laisse de côté que des titres de premier niveau
+  if (!n.aside) return true;                                            // bibliographie, annexes, page de garde… (buildDocxRows)
   if (m.replace) return false;                                          // un autre découpage : la bibliographie n'est plus dans un chapitre
   if (was && !was.o.why) return true;
   const mine = partsOf(state.chapters).filter(p => p.docFile === m.key && p.docKey);
@@ -6186,6 +6213,15 @@ function buildDocxRows(m) {
       children: c.children.map(x => node(x.title, x.words, x.pages, x.segs)),
     }));
   }
+  // Ce qui n'est pas du texte (bibliographie, annexes, page de garde…) : laissé de côté tant qu'on ne le coche pas
+  let from = o.frontPages || 0;
+  const long = Math.max(1, res.totalPages || 0);
+  const far = single ? new Set() : afterSources(m.rows.map(r => { const x = { title: r.title, pages: r.pages, at: from / long }; from += r.pages; return x; }));
+  m.rows.forEach((r, i) => {
+    r.aside = !r.locked && (far.has(i) || isSidePart(r.title));
+    const sides = single ? r.children.map(c => isSidePart(c.title)) : sideSections(r.children.map(c => c.title));
+    r.children.forEach((c, j) => { c.aside = !r.aside && sides[j]; });         // « Annexes », cochée, l'est avec tout ce qu'elle contient
+  });
   docxText(m);
   if (m.planEmpty && !m.totalTarget) {
     for (const r of m.rows) { r.include = r.locked || defaultInclude(m, r); for (const c of r.children) c.include = defaultInclude(m, r, c); }
@@ -6440,7 +6476,8 @@ function docxBefore(m) {
     from(own);
     // Du texte qu'on ne suivait pas est passé dans une partie suivie (réunie à une partie retirée du plan, reprise d'une annexe) : il n'a pas été écrit à l'instant
     const off = Int32Array.from([-1, ...kept.map((k, i) => (k ? -1 : i))]);
-    const found = alreadyThere([pickPrints(base, off), pickPrints(base.rest, off)].reduce(joinPrints), m.old, docxFollowed(m), cutsOf(base, todayKey()));
+    const still = pickPrints(m.text, Int32Array.from([-1, ...m.nodes.map((x, i) => (docxOn(x) ? -1 : i))]));
+    const found = alreadyThere([pickPrints(base, off), pickPrints(base.rest, off)].reduce(joinPrints), m.old, docxFollowed(m), cutsOf(base, todayKey()), still);
     if (found.h.length) from([...own, found]);
     return;
   }
@@ -6816,9 +6853,10 @@ function docxDay(m) {
   // complète n'a pu se faire qu'ensuite : ordinateur refermé, onglet endormi). Ses pages vont à ce jour-là.
   if (m.day && isDayKey(m.day) && m.day < today && m.known && isDayKey(m.known.at) && m.day >= m.known.at && diffDays(m.day, today) <= 7) return m.day;
   if (!m.saved || !m.known || !isDayKey(m.known.at)) return today;
-  const d = dayKey(new Date(m.saved));
-  if (!isDayKey(d) || d >= today || d < m.known.at || diffDays(d, today) > 366) return today;
-  return d;
+  // D'avant la synchro précédente, la date écrite dans le fichier ne dit pas quand ce texte neuf l'a été : certains programmes ne la
+  // mettent jamais à jour. Reste celle du fichier lui-même
+  const d = [m.saved, m.mtime].map(t => (Number.isFinite(t) ? dayKey(new Date(t)) : '')).find(k => isDayKey(k) && k >= m.known.at);
+  return d && d < today && diffDays(d, today) <= 366 ? d : today;
 }
 
 /** « d'aujourd'hui », « d'hier », « du mar. 24 nov. » */
@@ -7027,7 +7065,7 @@ function docxRecall(m) {
     const k = ignoreKey(m, r || n, r ? n : null);
     if (docxOn(x)) { ig.delete('=' + k); for (const g of goneKeys(m, x)) ig.delete('*' + g); } else if (n.off !== 'typing') ig.add('=' + k);
     if (n.off || n.hush) continue;                         // laissée de côté sans qu'on l'ait demandé : sa case n'a rien dit
-    const byDefault = (!r || !!m.scope) && isSidePart(n.title);
+    const byDefault = !!n.aside;
     ig.delete(k);
     ig.delete('+' + k);
     if (!n.include && !byDefault) ig.add(k);
@@ -7043,7 +7081,7 @@ function docxCard(m, fp) {
     name: m.name.slice(0, 200), at: todayKey(), inclWords: m.inclWords, wpp: wpp >= 80 && wpp <= 1500 ? wpp : null,
     // Un chapitre de plus : la prochaine fois, ce fichier sera reconnu comme ce chapitre-là
     scope: m.scope === NEW_CHAPTER ? ((m.rows[0] && m.rows[0].at) || (m.known && m.known.scope) || '') : (m.scope || ''),
-    level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size, saved: m.saved,
+    level: m.level === 'legacy' ? null : m.level, mtime: m.mtime, size: m.size, ...(m.saved ? { saved: m.saved } : {}),
     pv: 2, src: docxSource(m), k: docxFix(m),
     pages: m.scaled && fp && fp === m.known.fp && m.known.pages ? m.known.pages : Math.round(m.res.totalPages * m.k * 10) / 10,
     cal: exactPages(m.res) && m.res.simPages ? Math.round((m.res.totalPages / m.res.simPages) * 10000) / 10000 : (m.known && m.known.cal) || null,
@@ -7617,6 +7655,22 @@ function docxNote(m) {
   return { text, warn };
 }
 
+/** « , sans les 3 premières pages, « Bibliographie » ni « Annexes » » : ce que le plan ne compte pas, nommé, le plus gros d'abord. */
+function docxLeftOut(m) {
+  const fore = (m.outline.frontPages || 0) * m.k;
+  const left = new Map();
+  const add = n => { const t = trunc(n.title, 28); left.set(t, (left.get(t) || 0) + (n.pg || 0)); };
+  for (const r of m.rows) { if (!r.include) add(r); else for (const c of r.children) if (!c.include) add(c); }
+  for (const [t, p] of left) if (p < 0.05) left.delete(t);
+  const names = [...left.keys()];
+  const most = [...left].sort((a, b) => b[1] - a[1]).slice(0, left.size > 3 ? 2 : 3).map(x => x[0]);
+  const bits = fore >= 0.5 ? [fore < 1.5 ? 'la première page' : `les ${fmtInt(fore)} premières pages`] : [];
+  bits.push(...names.filter(t => most.includes(t)).map(t => `« ${esc(t)} »`));
+  const more = names.length - most.length;
+  if (more > 0) bits.push(more > 1 ? `${more} autres parties` : 'une autre partie');
+  return bits.length ? `, sans ${bits.length > 1 ? `${bits.slice(0, -1).join(', ')} ni ${bits[bits.length - 1]}` : bits[0]}` : '';
+}
+
 function renderDocxPreview() {
   const m = _dx;
   if (!m) return;
@@ -7630,7 +7684,7 @@ function renderDocxPreview() {
     ? (nSub ? `${nSub} sous-partie${nSub > 1 ? 's' : ''} détectée${nSub > 1 ? 's' : ''}.` : 'Pas de titres : tout le texte est compté pour ce chapitre.')
     : `${nCh} partie${nCh > 1 ? 's' : ''} détectée${nCh > 1 ? 's' : ''}${nSub ? `, ${nSub} sous-partie${nSub > 1 ? 's' : ''}` : ''}.`;
   const kept = tenth(m.rows.filter(r => r.include).reduce((s, r) => s + r.pg, 0));
-  const front = !single && kept && kept < total - 0.5 ? ` Comptées dans votre plan : ${fmt1(kept)} ${pageWord(kept)}, sans la page de titre, le sommaire ni la bibliographie.` : '';
+  const front = !single && kept && kept < total - 0.5 ? ` Comptées dans votre plan : ${fmt1(kept)} ${pageWord(kept)}${docxLeftOut(m)}.` : '';
   const bare = m.bare > 1 ? ` ${m.bare} pages n'ont encore qu'un titre : elles compteront quand vous y écrirez.`
     : m.bare === 1 ? ' Une page n\'a encore qu\'un titre : elle comptera quand vous y écrirez.' : '';
   // « ≈ » quand le nombre de pages est calculé (mise en page simulée, densité) et non lu dans le document
@@ -7644,7 +7698,13 @@ function renderDocxPreview() {
   document.getElementById('docxSuggest').classList.toggle('hidden', !m.suggest);
   document.getElementById('docxRecount').classList.toggle('hidden', !m.recount);
   // Titres repérés à leur mise en forme (document sans styles de titre) : on le dit, le plan est à vérifier
-  document.getElementById('docxHeadNote').classList.toggle('hidden', !(res.headingSource === 'layout' && res.kind !== 'pdf' && m.rows.length > 0));
+  const guessed = res.headingSource === 'layout' && m.rows.length > 0;
+  document.getElementById('docxHeadNote').classList.toggle('hidden', !guessed || res.kind === 'pdf');
+  // Un PDF sans signets ni balises : son plan est deviné. Trop de chapitres, le même titre trois fois, ou presque rien à compter, et il est sûrement faux
+  const same = m.rows.reduce((l, r) => { const t = normalizeTitle(r.title); return l.set(t, (l.get(t) || 0) + 1); }, new Map());
+  const vague = m.rows.length > 25 || [...same.values()].some(n => n > 2) || (total > 20 && m.rows.reduce((s, r) => s + (r.aside ? 0 : r.pg), 0) < total * 0.4);
+  document.getElementById('docxPdfNote').classList.toggle('hidden', !guessed || res.kind !== 'pdf' || single || (!!m.known && !vague));
+  setHTML('docxPdfNote', typo(`${vague ? 'Ce PDF n\'a pas de signets, et ses titres se distinguent mal du texte : ce plan est sans doute faux.' : 'Ce PDF n\'a pas de signets : ses titres sont repérés à leur mise en forme. Vérifiez-les.'} Avec votre fichier Word, LibreOffice ou Google Docs, le plan est exact.`));
 
   // D'où vient le nombre de pages, et comment le corriger
   const pagesEl = document.getElementById('docxPages');
@@ -8857,6 +8917,7 @@ function renderSyncCaption() {
   const cap = document.getElementById('tdCap');
   if (!cap || !hasAutoDocs()) return;
   const put = (text, title, alert = false) => { cap.textContent = typo(text); cap.title = title; cap.classList.toggle('alert', alert); };
+  if (_pendingReview && !_pendingReview.known) { put(`${trunc(_pendingReview.name, 24)} est lu : voir le plan`, 'Voir ce que ce document apporte à votre plan', true); return; }
   if (_pendingReview) { put(`Du nouveau dans ${trunc(_pendingReview.name, 24)} : vérifier`, 'Ce document a beaucoup changé : voir ce que devient votre plan', true); return; }
   const names = _linked.map(l => l.name).concat(linkEntries().filter(([k]) => !_linked.some(l => l.key === k)).map(([, f]) => f.name));
   const what = names.length === 1 ? trunc(names[0], 26) : `${names.length} documents liés`;

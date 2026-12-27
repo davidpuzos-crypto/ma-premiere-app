@@ -1189,7 +1189,7 @@ async function begin(page, type, way) {
     assert.deepEqual(page._requests.filter(u => /vendor\/pdfjs/.test(u)), [], 'le lecteur de PDF n\'est chargé que si l\'on ouvre un PDF');
     await sendPdf(page, 'memoire.pdf');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
-    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf\s: 3\s517 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre, le sommaire ni la bibliographie\./, 'treize pages, sans « environ »');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf\s: 3\s611 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la première page, «\sRemerciements\s» ni «\sBibliographie\s»\./, 'treize pages, sans « environ » ; ce qui n\'est pas compté est nommé');
     assert.equal(await page.inputValue('#docxPages'), '13');
     assert.match(await page.textContent('#docxPagesHint'), /pagination du PDF, exacte · plan lu dans ses signets/);
     const rows = () => page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('input').checked, r.querySelector('.dx-meta b').textContent]));
@@ -1235,10 +1235,30 @@ async function begin(page, type, way) {
       await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
       assert.match(await page.textContent('#docxSummary'), /13 pages\. 6 parties détectées, 4 sous-parties/, fixture);
       assert.match(await page.textContent('#docxPagesHint'), hint);
+      // Un plan deviné s'annonce comme tel
+      assert.equal(await page.$eval('#docxPdfNote', el => el.classList.contains('hidden')), fixture !== 'memoire-sans-signets.pdf');
+      if (fixture === 'memoire-sans-signets.pdf') assert.match(await plain(page, '#docxPdfNote'), /^Ce PDF n'a pas de signets\s: ses titres sont repérés à leur mise en forme\. Vérifiez-les\./);
       assert.deepEqual((await page.$$eval('#docxRows .dx-row .dx-title', els => els.map(e => e.textContent))).slice(1, 5), ['Introduction générale', 'Chapitre 1 : État de l’art', '1.1 Contexte général', '1.2 Travaux existants'], fixture);
       assert.deepEqual(page._errors, []);
       await ctx.close();
     }
+
+    // Une thèse demande quelques secondes : on referme la fenêtre et on fait autre chose. Le document lu ne se rouvre pas de lui-même, il attend
+    ({ ctx, page } = await newPage(browser, { user: { uid: 'u_pdf3', email: 'pdf3@example.com' } }));
+    await page.goto(BASE);
+    await page.waitForSelector('.onboarding');
+    await page.evaluate(() => { window.showOpenFilePicker = undefined; });
+    await begin(page, 'Un mémoire', 'drop');
+    await page.waitForSelector('#docxModal:not(.hidden)');
+    await sendPdf(page, 'memoire.pdf');
+    await page.evaluate(() => closeModal('docxModal'));
+    await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some(t => /«\s?memoire\.pdf\s?» est lu\s?: 13\s?pages/.test(t.textContent)), null, { timeout: 30000 });
+    assert.equal(await page.$eval('#docxModal', el => el.classList.contains('hidden')), true, 'rien ne s\'ouvre de soi-même');
+    await page.click('.toast button:has-text("Voir le plan")');
+    await page.waitForSelector('#docxStep2:not(.hidden)');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.pdf\s: 3\s611 mots/);
+    assert.deepEqual(page._errors, []);
+    await ctx.close();
   });
 
   /* ------------------------------------------------------------ */
@@ -1308,7 +1328,7 @@ async function begin(page, type, way) {
     // Enregistré par LibreOffice, mise en page terminée : ses sauts de page sont dans le fichier
     await page.setInputFiles('#docxInput', { name: 'memoire.odt', mimeType: ODT, buffer: fs.readFileSync(FIX('memoire.odt')) });
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 15000 });
-    assert.match(await page.textContent('#docxSummary'), /memoire\.odt\s: 3\s610 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre/, 'treize pages, comme dans LibreOffice, sans « environ »');
+    assert.match(await page.textContent('#docxSummary'), /memoire\.odt\s: 3\s610 mots, 13 pages\. 6 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la première page/, 'treize pages, comme dans LibreOffice, sans « environ »');
     assert.match(await page.textContent('#docxPagesHint'), /pagination enregistrée par LibreOffice, exacte/);
     assert.deepEqual(await page.$$eval('#docxRows .dx-row', rs => rs.map(r => [r.querySelector('.dx-title').textContent, r.querySelector('.dx-meta b').textContent])), [
       ['Remerciements', '1 p.'], ['Introduction générale', '2 p.'],
@@ -1441,7 +1461,7 @@ async function begin(page, type, way) {
     await page.fill('#gdocUrl', `https://docs.google.com/document/d/${ID}/edit?tab=t.0#heading=h.abc123`);
     await page.press('#gdocUrl', 'Enter');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 20000 });
-    assert.match(await page.textContent('#docxSummary'), /^Ma thèse\s: 5\s270 mots, 15 pages\. 5 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la page de titre, le sommaire ni la bibliographie\.$/, 'le titre du document et sa vraie pagination');
+    assert.match(await page.textContent('#docxSummary'), /^Ma thèse\s: 5\s270 mots, 15 pages\. 5 parties détectées, 4 sous-parties\. Comptées dans votre plan\s: \d+ pages, sans la première page(, «\s[^»]+\s»)* ni «\s[^»]+\s»\.$/, 'le titre du document et sa vraie pagination');
     assert.equal(await page.inputValue('#docxPages'), '15');
     assert.match(await page.textContent('#docxPagesHint'), /pagination de Google Docs, exacte/);
     await page.screenshot({ path: path.join(SHOTS, '41-01-google-docs.png') });
@@ -1732,10 +1752,11 @@ async function begin(page, type, way) {
     await page.waitForTimeout(400);
     d = await docOf(page, uid);
     L = await live();
-    assert.deepEqual([d.activity[NEXT], L.ask, L.state], [1.26, '', 'En direct']);
-    assert.match(L.num, /^\+504 mots depuis/);
-    assert.match(await page.title(), /^✓ Objectif du jour · \+504 mots · Le Journal de Bord$/);
-    assert.equal(await ring(), '1,3 page sur 1');
+    // 504 mots, dont une phrase de 60 mots coupée la veille au soir et remise en place : elle revient, elle n'est pas écrite ce matin
+    assert.deepEqual([d.activity[NEXT], L.ask, L.state], [1.13, '', 'En direct']);
+    assert.match(L.num, /^\+444 mots depuis/);
+    assert.match(await page.title(), /^✓ Objectif du jour · \+444 mots · Le Journal de Bord$/);
+    assert.equal(await ring(), '1,1 page sur 1');
     assert.match(clean(await page.textContent('#tdCap')), /^Ma thèse · à jour à 8 h 0\d$/);
     assert.ok(d.chapters.some(c => c.subsections.some(x => x.title === '2.3 Analyse des données')), 'la nouvelle section est au plan');
     assert.equal(target(d), aim, 'et l\'objectif total n\'a pas bougé');
@@ -1851,7 +1872,7 @@ async function begin(page, type, way) {
     await page.fill('#gdocUrl', 'https://www.dropbox.com/s/09ctqeg1hd9soi2/memoire.pdf?dl=0');
     await page.click('#gdocBox button');
     await page.waitForSelector('#docxStep2:not(.hidden)', { timeout: 30000 });
-    assert.match(await page.textContent('#docxSummary'), /^memoire\.pdf\s: 3\s517 mots, 13 pages/);
+    assert.match(await page.textContent('#docxSummary'), /^memoire\.pdf\s: 3\s611 mots, 13 pages/);
     assert.match(await page.textContent('#docxPagesHint'), /pagination du PDF, exacte · plan lu dans ses signets/);
     assert.deepEqual(page._errors.filter(e => !/Lien :|Failed to fetch|net::ERR/.test(e)), []);
     await ctx.close();
@@ -20961,7 +20982,7 @@ ${item(1, '·', 'premier', 0)}${item(2, 'o', 'dedans', 0)}${item(1, '·', 'secon
       [await bytes('memoire_v1.docx', [A, M, ['Analyse', 4], C]), Date.now() - 3 * 86400000]);
     await preview(page);
     assert.match(await plain(page, '#docxSummary'), /^memoire_v1\.docx, à la place de « memoire_v2 \(1\)\.docx » : /);
-    assert.equal(await plain(page, '#docxTotalNote'), 'Votre plan passera de 14 à 12 pages. Votre objectif reste 60 pages. Ce fichier est plus ancien que « memoire_v2 (1).docx ».');
+    assert.equal(await plain(page, '#docxTotalNote'), 'Votre plan passera de 14 à 12 pages. Votre objectif reste 60 pages. Ce fichier est plus ancien que « memoire_v2 (1).docx » : il a été enregistré le 24 déc. 2026, l\'autre le 27 déc. 2026.');
     await shut(page);
     // Il y manque des parties : c'est peut-être un extrait. La question se pose, comme pour un fichier inconnu
     await giveBook(page, 'pour Alice.docx', M, ['Analyse', 6]);

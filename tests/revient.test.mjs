@@ -51,6 +51,8 @@ const said = back => back.map(b => [b.cut.day, b.words]);
   const [own, off] = [doc(base.slice(0, 10)), doc(base.slice(10, 20))];
   assert.equal(P.printWords(P.alreadyThere(off, own, doc([...base.slice(0, 20), ...mk(2, 'neuve')]))), 100);
   assert.equal(P.printWords(P.alreadyThere(off, doc(base), doc(base))), 0, 'déjà suivie : rien à ajouter');
+  assert.equal(P.printWords(P.alreadyThere(off, own, doc(base.slice(0, 20)), [], off)), 0, 'la même phrase écrite ailleurs, et toujours en annexe : elle est nouvelle');
+  assert.equal(P.printWords(P.alreadyThere(off, own, doc(base.slice(0, 20)), [], doc(base.slice(15, 20)))), 50, 'la moitié seulement a quitté l\'annexe');
   assert.equal(P.printWords(P.alreadyThere(off, own, doc(base.slice(0, 20)), [{ led: new Map([[doc([base[10]]).h[0], { n: 1, w: 10 }]]) }])), 90, 'coupée un autre jour : c\'est au registre de le dire');
 }
 

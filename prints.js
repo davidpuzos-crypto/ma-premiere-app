@@ -374,12 +374,17 @@ export function keepCut(cuts, day, a, b, out = false) {
 /**
  * Les phrases que b a de plus que a, et qui étaient déjà dans le document, là où on ne les suivait pas (rest) : une partie retirée du plan
  * puis réunie à sa voisine, un morceau d'annexe remonté dans un chapitre. Elles n'ont pas été écrites à l'instant. but : les registres des
- * coupes, qui savent mieux ce que devient la journée où elles sont parties.
+ * coupes, qui savent mieux ce que devient la journée où elles sont parties. still : ce que l'on ne suit toujours pas ; une phrase qui y est
+ * encore n'en est pas partie (la même, écrite ailleurs, est bien nouvelle).
  */
-export function alreadyThere(rest, a, b, but = []) {
+export function alreadyThere(rest, a, b, but = [], still = null) {
   const A = counts(a);
+  const [R, S] = [counts(rest), still ? counts(still) : new Map()];
   const more = new Map();
-  for (const [h, e] of counts(b)) { const n = surplus(e, h, A); if (n > 0 && !but.some(c => c.led.has(h))) more.set(h, n); }
+  for (const [h, e] of counts(b)) {
+    const n = R.has(h) ? Math.min(surplus(e, h, A), surplus(R.get(h), h, S)) : 0;
+    if (n > 0 && !but.some(c => c.led.has(h))) more.set(h, n);
+  }
   const keep = [];
   for (let i = 0; more.size && i < rest.h.length; i++) {
     const n = more.get(rest.h[i]) || 0;

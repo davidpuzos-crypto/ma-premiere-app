@@ -57,7 +57,7 @@ const PART_RE = /^((premiere|deuxieme|seconde|troisieme|quatrieme|cinquieme|sixi
 // « Chapitre 3 », « Chap. IV », « Chapter 2 »
 const CHAP_RE = /^(chapitre|chapter|chap\.?)\s*([ivxlc]+|\d+|un|premier|one)\b/;
 // Ce qui entoure le texte sans en faire partie : n'aide pas à deviner la structure
-const MATTER_RE = /^(bibliograph|references|sources\b|annexe|appendi|table des|sommaire|index\b|remerciement|acknowledg|resume\b|abstract|glossaire|liste des|sigles|abreviation|dedicace|avant propos|preface|notes\b|couverture|page de titre)/;
+const MATTER_RE = /^(bibliograph|references|sources\b|annexe|appendi|table des|sommaire|index\b|remerciement|acknowledg|resume\b|abstract|glossaire|liste des|sigles|abreviation|dedicace|avant propos|preface|notes\b|couverture|page de (titre|garde)|tables des|avertissement|lexique|mots cles|summary|nomenclature|serment|attestation)/;
 const CHAPTERISH_RE = /^(introduction|conclusion)\b/;
 
 const PART_INTRO_MIN = 300; // en deçà, le texte d'ouverture d'une partie est compté avec son premier chapitre
@@ -98,6 +98,17 @@ function isDocumentTitle(node, siblings) {
   const t = norm(node.title);
   if (CHAP_RE.test(t) || CHAPTERISH_RE.test(t) || MATTER_RE.test(t)) return false;
   return siblings.every(s => s === node || MATTER_RE.test(norm(s.title)));
+}
+
+/**
+ * Un titre qui enveloppe tout le texte, introduction et conclusion comprises (« Sommaire », « à imprimer »…) : un accident de signets
+ * ou de styles, pas un chapitre. Ce qu'il contient, ce sont les chapitres.
+ */
+function wrapsAll(node, siblings, whole) {
+  const t = norm(node.title);
+  if (node.kids.length < 3 || CHAP_RE.test(t) || PART_RE.test(t) || CHAPTERISH_RE.test(t) || total(node) < whole * 0.6) return false;
+  const has = re => node.kids.some(k => re.test(norm(k.title)));
+  return has(/^introduction\b/) && has(/^(conclusion|bibliograph|references)/) && siblings.every(s => s === node || !CHAPTERISH_RE.test(norm(s.title)));
 }
 
 function isPart(node) {
@@ -219,7 +230,8 @@ export function buildOutline(segments, frontWords = 0, mode = 'auto', opts = {})
         }
       } else roots.forEach(r => chapters.push(asChapter(r)));
     } else if (mode === 'auto') {
-      collect(roots, (node, siblings, top) => (top && isDocumentTitle(node, siblings) ? 'title' : isPart(node) ? 'part' : ''), chapters, st, true);
+      const whole = roots.reduce((s, r) => s + total(r), 0);
+      collect(roots, (node, siblings, top) => (top && (isDocumentTitle(node, siblings) || wrapsAll(node, siblings, whole)) ? 'title' : isPart(node) ? 'part' : ''), chapters, st, true);
     } else {
       const L = Math.round(Number(mode)) || 1;
       const single = roots.filter(r => !MATTER_RE.test(norm(r.title))).length === 1;
@@ -278,6 +290,18 @@ export function titleNumbering(text) {
   return { kind: '', depth: 0 };
 }
 
+/** « I. », « A. » et « 1. » ont-ils déjà des rangs différents ? Des niveaux qui les distinguent savent ce qu'ils font. heads : [{ level, title }]. */
+export function ranksStyles(heads) {
+  const by = {};
+  for (const h of heads) {
+    const x = titleNumbering(h.title);
+    if (x.kind !== 'num' || x.depth !== 1) continue;
+    const k = /^\s*\d/.test(h.title) ? '1' : /^\s*[IVX]+\s?[.)–-]/.test(h.title) ? 'I' : 'A';
+    (by[k] = by[k] || []).push(h.level);
+  }
+  return new Set(Object.values(by).map(mostFrequent)).size > 1;
+}
+
 /**
  * Niveaux d'après la numérotation des titres, quand elle est assez présente.
  * Sert quand les niveaux donnés sont peu sûrs : titres repérés par leur taille, ou styles appliqués
@@ -331,7 +355,7 @@ export function relevelByNumbering(heads, opts = {}) {
         // Sans numéro, à l'allure de plusieurs rangs : au rang du titre précédent tant qu'on est dans une partie
         lv = same.includes(last) && want.some((w, j) => j > i && w > 0 && w < last) ? last : same[0];
       } else if (same.length === 1) lv = same[0];
-      else if (g < minTyp) lv = wants[0];
+      else if (g < minTyp) lv = Math.max(1, wants[0] - 1);                    // un intitulé de chapitre au-dessus de « 1.1 », « 1.2 »…
       else if (g > maxTyp) lv = last + 1;
       else lv = wants.reduce((best, w) => (Math.abs(typical.get(w) - g) < Math.abs(typical.get(best) - g) ? w : best), wants[0]);
     }
