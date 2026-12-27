@@ -769,7 +769,7 @@ const fromApp = (around, ...names) => {
   const said = [], leaf = id => G.leaves(state.chapters).find(l => l.id === id);
   const move = (l, d, count, k = T) => { plus(state, l.id, d, k); return { d, took: d }; };
   const app = fromApp({ ...Core, Groupe: G, state, todayKey: () => T, _less: null, NF1: new Intl.NumberFormat('fr-FR', { maximumFractionDigits: 1 }), toast: t => said.push(flat(t)), takeCheer: () => '', writerOn: () => false, inSetup: () => false, applyDelta: move, pageBack: () => null },
-    'myView', 'mine', 'dayPages', 'planDay', 'ownPart', 'capFirst', 'plural', 'fmt1', 'pageWord', 'leafTitle', 'trunc', 'saidOther', 'saidLess', 'addPage', 'daySaid');
+    'myView', 'mine', 'dayPages', 'planDay', 'ownPart', 'capFirst', 'plural', 'fmt1', 'pageWord', 'leafTitle', 'trunc', 'saidOther', 'saidLess', 'saidMore', 'addPage', 'daySaid');
   app.addPage(leaf('a'), 1);
   assert.match(card(state, T, 'a'), /\| 1 page aujourd'hui\. /);
   app.addPage(leaf('b'), 1); app.addPage(leaf('a'), 0.5);
