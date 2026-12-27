@@ -456,6 +456,8 @@ assert.deepEqual(C.settle(9, [2.3, 3.3, 3.4], [4, 3, 3], [false, true, true]), [
   assert.deepEqual(C.settle(16, [1.63, 5.52, 4.001, 4.09, 0.85], [2, 6, 3, 3, 1], [true, true, true, false, true]), [2, 6, 3, 4, 1]);
   // Du texte passé de l'un à l'autre se voit, même si le total ne change pas
   assert.deepEqual(C.settle(8, [4.4, 3.6], [3, 5], [false, false]), [4, 4]);
+  // « Procédure » comptait deux pages pour 1,1, « Analyses » arrive avec 2,8 : la page se reprend à la première, pas à celle qui vient de s'écrire
+  assert.deepEqual(C.settle(4, [1.1, 2.8], [2, 0], [true, false]), [1, 3]);
 }
 {
   let r = 5;
